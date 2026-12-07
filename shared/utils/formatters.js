@@ -7,8 +7,26 @@ export function formatCurrency(amount) {
   }).format(numeric);
 }
 
-export function formatTableLabel(tableNumber) {
-  return `Table ${String(tableNumber).padStart(2, '0')}`;
+export function formatTableLabel(tableNumber, orderType = 'DINE_IN') {
+  if (orderType && orderType !== 'DINE_IN') {
+    return orderType === 'TAKEAWAY' ? 'Takeaway' : String(orderType);
+  }
+  const n = Number(tableNumber);
+  if (!Number.isInteger(n) || n < 1) {
+    return 'Takeaway';
+  }
+  return `Table ${String(n).padStart(2, '0')}`;
+}
+
+export function formatTableNoBadge(tableNumber, orderType = 'DINE_IN') {
+  if (orderType && orderType !== 'DINE_IN') {
+    return orderType === 'TAKEAWAY' ? 'TAKEAWAY' : String(orderType).toUpperCase();
+  }
+  const n = Number(tableNumber);
+  if (!Number.isInteger(n) || n < 1) {
+    return 'TAKEAWAY';
+  }
+  return `TABLE NO: ${String(n).padStart(2, '0')}`;
 }
 
 export function formatOrderTime(isoString) {

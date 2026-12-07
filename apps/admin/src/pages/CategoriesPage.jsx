@@ -76,7 +76,7 @@ export default function CategoriesPage() {
               ) : (
                 <>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <Tags size={16} color="#6e1423" />
+                    <Tags size={16} color="#172947" />
                     <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem', color: 'var(--color-burgundy-dark)' }}>
                       {cat.name}
                     </strong>
@@ -95,7 +95,7 @@ export default function CategoriesPage() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      style={{ color: '#b91c1c' }}
+                      style={{ color: 'var(--status-unavailable-text)' }}
                       onClick={() => setDeletingCat(cat)}
                     >
                       <Trash2 size={14} />

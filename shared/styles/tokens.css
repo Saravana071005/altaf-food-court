@@ -1,53 +1,78 @@
 :root {
-  /* ALTAF FOOD COURT Design Tokens */
-  --color-burgundy: #6e1423;
-  --color-burgundy-dark: #4d0c17;
-  --color-burgundy-light: #8c1d30;
-  --color-burgundy-tint: #f8ecee;
+  /* ALTHAF FOOD COURT — Official Brand Color Palette */
+  --brand-navy: #172947;
+  --brand-navy-secondary: #1B2E4C;
+  --brand-navy-dark: #0F1D35;
+  --brand-navy-light: #26406B;
+  --brand-navy-tint: #EEF2F8;
 
-  --color-cream: #f5ebd9;
-  --color-cream-deep: #ead9bc;
-  --color-ivory: #faf6f0;
-  --color-surface: #ffffff;
-  --color-surface-elevated: #fffdf9;
+  --bg-primary: #F5F7FA;
+  --color-surface: #FFFFFF;
+  --color-surface-elevated: #FBFDFF;
 
-  --color-gold: #c69749;
-  --color-gold-bright: #d4af37;
-  --color-gold-soft: #f7eedc;
+  --brand-silver: #C7D2E2;
+  --brand-silver-soft: #E8EEF6;
 
-  --color-charcoal: #231f20;
-  --color-charcoal-soft: #4a4245;
-  --color-muted: #6f6669;
-  --color-border: rgba(110, 20, 35, 0.12);
-  --color-border-strong: rgba(110, 20, 35, 0.24);
+  --text-primary: #172947;
+  --text-secondary: #64748B;
+  --border-default: #DCE3EC;
+  --border-strong: #C7D2E2;
 
-  /* Semantic Availability & Order Status */
-  --status-available-text: #15803d;
-  --status-available-bg: #dcfce7;
-  --status-available-border: #86efac;
+  /* Centralized Semantic Aliases Mapped to Official Navy & White System */
+  --color-burgundy: var(--brand-navy);
+  --color-burgundy-dark: var(--brand-navy-dark);
+  --color-burgundy-light: var(--brand-navy-light);
+  --color-burgundy-tint: var(--brand-navy-tint);
 
-  --status-unavailable-text: #b91c1c;
-  --status-unavailable-bg: #fee2e2;
-  --status-unavailable-border: #fca5a5;
+  --color-cream: #FFFFFF;
+  --color-cream-deep: var(--brand-silver-soft);
+  --color-ivory: var(--bg-primary);
 
-  --status-limited-text: #c2410c;
-  --status-limited-bg: #ffedd5;
-  --status-limited-border: #fdba74;
+  --color-gold: var(--brand-silver);
+  --color-gold-bright: #FFFFFF;
+  --color-gold-soft: var(--brand-navy-tint);
 
-  --font-display: 'Playfair Display', Georgia, 'Times New Roman', serif;
-  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --color-charcoal: var(--text-primary);
+  --color-charcoal-soft: #334155;
+  --color-muted: var(--text-secondary);
+  --color-border: var(--border-default);
+  --color-border-strong: var(--border-strong);
+
+  /* Restrained Semantic Status Colors */
+  --status-available-text: #15803D;
+  --status-available-bg: #ECFDF5;
+  --status-available-border: #A7F3D0;
+
+  --status-unavailable-text: #991B1B;
+  --status-unavailable-bg: #FEF2F2;
+  --status-unavailable-border: #FECACA;
+
+  --status-limited-text: #92400E;
+  --status-limited-bg: #FFFBEB;
+  --status-limited-border: #FDE68A;
+
+  --status-info-text: #172947;
+  --status-info-bg: #EFF4FB;
+  --status-info-border: #C7D2E2;
+
+  /* Centralized Typography System */
+  --font-heading: 'Montserrat', 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: var(--font-heading);
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-button: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-nav: 'Poppins', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 
   --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 14px;
-  --radius-lg: 20px;
-  --radius-xl: 28px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
   --radius-pill: 9999px;
 
-  --shadow-sm: 0 2px 8px rgba(35, 31, 32, 0.05);
-  --shadow-md: 0 8px 24px rgba(35, 31, 32, 0.08);
-  --shadow-lg: 0 18px 42px rgba(77, 12, 23, 0.12);
-  --shadow-gold: 0 6px 20px rgba(198, 151, 73, 0.22);
+  --shadow-sm: 0 2px 8px rgba(23, 41, 71, 0.05);
+  --shadow-md: 0 8px 24px rgba(23, 41, 71, 0.08);
+  --shadow-lg: 0 18px 40px rgba(23, 41, 71, 0.14);
+  --shadow-navy: 0 8px 22px rgba(23, 41, 71, 0.2);
 
   --transition-fast: 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --transition-base: 240ms cubic-bezier(0.2, 0.8, 0.2, 1);

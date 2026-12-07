@@ -9,14 +9,14 @@ export default function StickyMiniCart({ itemCount, totalAmount, to = '/cart' })
     <div className="sticky-mini-cart" role="region" aria-label="Cart summary">
       <div className="sticky-mini-cart__bar">
         <div>
-          <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--color-gold-bright)', fontWeight: 700 }}>
+          <div style={{ fontSize: '0.74rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--brand-silver)', fontWeight: 700 }}>
             {itemCount} {itemCount === 1 ? 'Item' : 'Items'} Added
           </div>
-          <div style={{ fontSize: '1.12rem', fontWeight: 800, color: '#fff' }}>
+          <div style={{ fontSize: '1.14rem', fontWeight: 800, color: '#FFFFFF' }}>
             {formatCurrency(totalAmount)}
           </div>
         </div>
-        <Link to={to} className="btn btn-gold btn-sm">
+        <Link to={to} className="btn btn-secondary btn-sm">
           <ShoppingBag size={16} /> View Cart <ArrowRight size={15} />
         </Link>
       </div>

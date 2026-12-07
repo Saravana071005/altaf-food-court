@@ -1,87 +1,93 @@
 import React, { useMemo, useState } from 'react';
-import { ChefHat, Utensils, CheckCheck, ShieldAlert } from 'lucide-react';
-import { normalizeOrderStatus, ORDER_STATUS } from '../../../../shared/constants/orderStatus.js';
-import { PAYMENT_STATUS } from '../../../../shared/constants/payment.js';
+import { CheckCheck, ChefHat, Clock, Flame, CheckCircle2 } from 'lucide-react';
+import {
+  CHEF_VISIBLE_STATUSES,
+  normalizeOrderStatus,
+  ORDER_STATUS,
+} from '../../../../shared/constants/orderStatus.js';
 import {
   formatOrderTime,
   formatRelativeTime,
-  formatTableLabel,
+  formatTableNoBadge,
 } from '../../../../shared/utils/formatters.js';
 import EmptyState from '../components/EmptyState';
-import { OrderStatusBadge, PaymentStatusBadge } from '../components/StatusBadges';
+import { OrderStatusBadge } from '../components/StatusBadges';
 import { useAdmin } from '../context/AdminContext';
 
 export default function KitchenDashboardPage() {
-  const { orders, updateOrderStatus, showToast } = useAdmin();
+  const {
+    orders,
+    isAdmin,
+    updateKitchenOrderStatus,
+    updateOrderStatus,
+    showToast,
+  } = useAdmin();
   const [queueView, setQueueView] = useState('all');
   const [busyOrderId, setBusyOrderId] = useState('');
 
-  const normalizedOrders = useMemo(
+  // Chef sees ONLY Admin-accepted orders in ACCEPTED, PREPARING, or READY
+  const kitchenOrders = useMemo(
     () =>
-      orders.map((order) => ({
-        ...order,
-        orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
-      })),
+      orders
+        .map((order) => ({
+          ...order,
+          orderType: order.orderType || 'DINE_IN',
+          orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
+        }))
+        .filter((o) => CHEF_VISIBLE_STATUSES.includes(o.orderStatus)),
     [orders]
   );
 
-  const acceptedCount = normalizedOrders.filter(
-    (o) => o.orderStatus === ORDER_STATUS.ACCEPTED && o.paymentStatus === PAYMENT_STATUS.PAID
+  const acceptedCount = kitchenOrders.filter(
+    (o) => o.orderStatus === ORDER_STATUS.ACCEPTED
   ).length;
-  const notPaidCount = normalizedOrders.filter(
-    (o) => o.orderStatus === ORDER_STATUS.PENDING
+  const preparingCount = kitchenOrders.filter(
+    (o) => o.orderStatus === ORDER_STATUS.PREPARING
   ).length;
-  const servedCount = normalizedOrders.filter(
-    (o) => o.orderStatus === ORDER_STATUS.SERVED
+  const readyCount = kitchenOrders.filter(
+    (o) => o.orderStatus === ORDER_STATUS.READY
   ).length;
 
-  const groupedByTable = useMemo(() => {
-    const filtered = normalizedOrders.filter((order) => {
-      if (order.orderStatus === ORDER_STATUS.CANCELLED) return false;
-      if (queueView === 'accepted') {
-        return order.orderStatus === ORDER_STATUS.ACCEPTED;
-      }
-      if (queueView === 'pending') {
-        return order.orderStatus === ORDER_STATUS.PENDING;
-      }
-      if (queueView === 'served') {
-        return order.orderStatus === ORDER_STATUS.SERVED;
-      }
+  const visibleOrders = useMemo(() => {
+    const filtered = kitchenOrders.filter((order) => {
+      if (queueView === 'accepted') return order.orderStatus === ORDER_STATUS.ACCEPTED;
+      if (queueView === 'preparing') return order.orderStatus === ORDER_STATUS.PREPARING;
+      if (queueView === 'ready') return order.orderStatus === ORDER_STATUS.READY;
       return true;
     });
 
-    const map = new Map();
-    for (const ord of filtered) {
-      if (!map.has(ord.tableNumber)) map.set(ord.tableNumber, []);
-      map.get(ord.tableNumber).push(ord);
-    }
-
-    const orderPriority = {
+    const priority = {
       [ORDER_STATUS.ACCEPTED]: 0,
-      [ORDER_STATUS.PENDING]: 1,
-      [ORDER_STATUS.SERVED]: 2,
+      [ORDER_STATUS.PREPARING]: 1,
+      [ORDER_STATUS.READY]: 2,
     };
 
-    return Array.from(map.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([tableNumber, tableOrders]) => ({
-        tableNumber,
-        orders: tableOrders.sort((a, b) => {
-          const priDiff = (orderPriority[a.orderStatus] ?? 9) - (orderPriority[b.orderStatus] ?? 9);
-          if (priDiff !== 0) return priDiff;
-          return new Date(b.createdAt) - new Date(a.createdAt);
-        }),
-        hasAccepted: tableOrders.some((o) => o.orderStatus === ORDER_STATUS.ACCEPTED),
-      }));
-  }, [normalizedOrders, queueView]);
+    return filtered.sort((a, b) => {
+      const pDiff = (priority[a.orderStatus] ?? 9) - (priority[b.orderStatus] ?? 9);
+      if (pDiff !== 0) return pDiff;
+      return new Date(a.acceptedAt || a.createdAt) - new Date(b.acceptedAt || b.createdAt);
+    });
+  }, [kitchenOrders, queueView]);
 
-  const handleMarkServed = async (orderId) => {
+  const handleKitchenTransition = async (orderId, nextStatus) => {
     if (busyOrderId === orderId) return;
+    setBusyOrderId(orderId);
+    try {
+      await updateKitchenOrderStatus(orderId, nextStatus);
+    } catch (err) {
+      showToast(err.message || 'Unable to update kitchen order status.', 'error');
+    } finally {
+      setBusyOrderId('');
+    }
+  };
+
+  const handleAdminComplete = async (orderId) => {
+    if (!isAdmin || busyOrderId === orderId) return;
     setBusyOrderId(orderId);
     try {
       await updateOrderStatus(orderId, ORDER_STATUS.SERVED);
     } catch (err) {
-      showToast(err.message || 'Unable to mark order as served.', 'error');
+      showToast(err.message || 'Unable to mark order completed.', 'error');
     } finally {
       setBusyOrderId('');
     }
@@ -89,14 +95,25 @@ export default function KitchenDashboardPage() {
 
   return (
     <div>
-      <div className="card" style={{ padding: '1rem 1.2rem', marginBottom: '1.2rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.85rem' }}>
+      <div
+        className="card"
+        style={{
+          padding: '1rem 1.2rem',
+          marginBottom: '1.2rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.85rem',
+        }}
+      >
         <div className="availability-pills">
           <button
             type="button"
             className={`filter-pill ${queueView === 'all' ? 'filter-pill--active' : ''}`}
             onClick={() => setQueueView('all')}
           >
-            All Kitchen Orders ({acceptedCount + notPaidCount + servedCount})
+            All Accepted Queue ({kitchenOrders.length})
           </button>
           <button
             type="button"
@@ -107,109 +124,137 @@ export default function KitchenDashboardPage() {
           </button>
           <button
             type="button"
-            className={`filter-pill ${queueView === 'pending' ? 'filter-pill--active' : ''}`}
-            onClick={() => setQueueView('pending')}
+            className={`filter-pill ${queueView === 'preparing' ? 'filter-pill--active' : ''}`}
+            onClick={() => setQueueView('preparing')}
           >
-            Not Paid ({notPaidCount})
+            Preparing ({preparingCount})
           </button>
           <button
             type="button"
-            className={`filter-pill ${queueView === 'served' ? 'filter-pill--active' : ''}`}
-            onClick={() => setQueueView('served')}
+            className={`filter-pill ${queueView === 'ready' ? 'filter-pill--active' : ''}`}
+            onClick={() => setQueueView('ready')}
           >
-            Served ({servedCount})
+            Ready ({readyCount})
           </button>
         </div>
 
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <span className="badge badge-gold">{acceptedCount} ACCEPTED</span>
-          <span className="badge badge-unavailable">{notPaidCount} NOT PAID</span>
-          <span className="badge badge-available">{servedCount} SERVED</span>
+          <span className="badge badge-silver">{acceptedCount} ACCEPTED</span>
+          <span className="badge badge-limited">{preparingCount} PREPARING</span>
+          <span className="badge badge-available">{readyCount} READY</span>
         </div>
       </div>
 
-      {groupedByTable.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <EmptyState
           icon={ChefHat}
-          title={queueView === 'served' ? 'No Served Orders Yet' : 'Kitchen Queue Clear'}
-          description="Paid orders accepted from Admin Live Orders or Billing appear here automatically without refreshing."
+          title="No Active Kitchen Orders"
+          description="Only orders accepted by Admin (ACCEPTED, PREPARING, READY) appear here automatically."
         />
       ) : (
         <div className="kitchen-grid">
-          {groupedByTable.map((group) => (
-            <section
-              key={group.tableNumber}
-              className={`card kitchen-table-card ${group.hasAccepted ? 'kitchen-table-card--alert' : ''}`}
-            >
-              <div className="kitchen-table-card__head">
-                <div>
-                  <div style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.09em', color: 'var(--color-gold-bright)', fontWeight: 700 }}>
-                    Dine-In Station
+          {visibleOrders.map((order) => {
+            const isAccepted = order.orderStatus === ORDER_STATUS.ACCEPTED;
+            const isPreparing = order.orderStatus === ORDER_STATUS.PREPARING;
+            const isReady = order.orderStatus === ORDER_STATUS.READY;
+            const isBusy = busyOrderId === order._id;
+
+            return (
+              <article
+                key={order._id}
+                className={`card kitchen-table-card ${
+                  isAccepted
+                    ? 'kitchen-table-card--alert'
+                    : isPreparing
+                      ? 'kitchen-table-card--preparing'
+                      : isReady
+                        ? 'kitchen-table-card--ready'
+                        : ''
+                }`}
+                style={{ display: 'flex', flexDirection: 'column' }}
+              >
+                <header className="kitchen-table-card__head">
+                  <div>
+                    <div
+                      style={{
+                        fontSize: '0.72rem',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.09em',
+                        color: 'var(--brand-silver)',
+                        fontWeight: 700,
+                      }}
+                    >
+                      ORDER {order.orderCode}
+                    </div>
+                    <h2 style={{ margin: 0, fontFamily: 'var(--font-heading)', fontSize: '1.38rem', color: '#FFFFFF' }}>
+                      {formatTableNoBadge(order.tableNumber, order.orderType)}
+                    </h2>
                   </div>
-                  <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.45rem' }}>
-                    {formatTableLabel(group.tableNumber)}
-                  </h2>
-                </div>
-                <span className={`badge ${group.hasAccepted ? 'badge-gold' : 'badge-available'}`}>
-                  {group.orders.length} Ticket(s)
-                </span>
-              </div>
 
-              <div>
-                {group.orders.map((order) => {
-                  const isPaid = order.paymentStatus === PAYMENT_STATUS.PAID;
-                  const canServe = isPaid && order.orderStatus === ORDER_STATUS.ACCEPTED;
-                  const isServed = order.orderStatus === ORDER_STATUS.SERVED;
-                  const isBusy = busyOrderId === order._id;
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+                    <OrderStatusBadge status={order.orderStatus} paymentStatus={order.paymentStatus} />
+                    <span style={{ fontSize: '0.74rem', color: 'var(--brand-silver)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Clock size={12} /> {formatOrderTime(order.createdAt)} ({formatRelativeTime(order.createdAt)})
+                    </span>
+                  </div>
+                </header>
 
-                  return (
-                    <div key={order._id} className="kitchen-order-block">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                        <div>
-                          <strong style={{ fontSize: '1.12rem', color: 'var(--color-burgundy-dark)' }}>
-                            ORDER {order.orderCode}
-                          </strong>
-                          <span style={{ marginLeft: '0.5rem', fontSize: '0.78rem', color: 'var(--color-muted)' }}>
-                            {formatOrderTime(order.createdAt)} ({formatRelativeTime(order.createdAt)})
-                          </span>
-                        </div>
-                        <OrderStatusBadge status={order.orderStatus} paymentStatus={order.paymentStatus} />
-                      </div>
+                <div className="kitchen-order-block" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
+                  <ul className="kitchen-items-list" style={{ marginTop: 0 }}>
+                    {order.items.map((item, idx) => (
+                      <li key={`${item.productId}-${idx}`}>
+                        <span>{item.productName}</span>
+                        <span style={{ color: 'var(--brand-navy)', fontWeight: 800 }}>
+                          Qty {item.quantity}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
 
-                      <ul className="kitchen-items-list">
-                        {order.items.map((item, idx) => (
-                          <li key={`${item.productId}-${idx}`}>
-                            <span>{item.productName}</span>
-                            <span style={{ color: 'var(--color-burgundy)', fontWeight: 800 }}>× {item.quantity}</span>
-                          </li>
-                        ))}
-                      </ul>
+                  {order.customerNote ? (
+                    <div
+                      style={{
+                        padding: '0.5rem 0.7rem',
+                        borderRadius: 6,
+                        background: 'var(--status-limited-bg)',
+                        border: '1px solid var(--status-limited-border)',
+                        color: 'var(--status-limited-text)',
+                        fontSize: '0.84rem',
+                        fontWeight: 600,
+                        marginBottom: '0.75rem',
+                      }}
+                    >
+                      Special Instructions: {order.customerNote}
+                    </div>
+                  ) : null}
 
-                      {order.customerNote ? (
-                        <div style={{ padding: '0.45rem 0.65rem', borderRadius: 6, background: '#fef3c7', color: '#78350f', fontSize: '0.84rem', fontWeight: 600, marginBottom: '0.65rem' }}>
-                          Note: {order.customerNote}
-                        </div>
-                      ) : null}
+                  <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                    {isAccepted ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ width: '100%' }}
+                        disabled={isBusy}
+                        onClick={() => handleKitchenTransition(order._id, ORDER_STATUS.PREPARING)}
+                      >
+                        <Flame size={16} /> {isBusy ? 'Updating...' : 'Start Preparing'}
+                      </button>
+                    ) : null}
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', fontSize: '0.8rem', color: 'var(--color-muted)' }}>
-                        <span>{formatTableLabel(order.tableNumber)}</span>
-                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                          <span>{order.paymentMethod}</span>
-                          <PaymentStatusBadge status={order.paymentStatus} />
-                        </div>
-                      </div>
+                    {isPreparing ? (
+                      <button
+                        type="button"
+                        className="btn btn-success"
+                        style={{ width: '100%' }}
+                        disabled={isBusy}
+                        onClick={() => handleKitchenTransition(order._id, ORDER_STATUS.READY)}
+                      >
+                        <CheckCircle2 size={16} /> {isBusy ? 'Updating...' : 'Mark Ready'}
+                      </button>
+                    ) : null}
 
-                      {canServe ? (
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          style={{ width: '100%' }}
-                          disabled={isBusy}
-                          onClick={() => handleMarkServed(order._id)}
-                        >
-                          <Utensils size={16} /> {isBusy ? 'Updating...' : 'Mark as Served'}
-                        </button>
-                      ) : isServed ? (
+                    {isReady ? (
+                      <>
                         <div
                           style={{
                             display: 'flex',
@@ -224,33 +269,26 @@ export default function KitchenDashboardPage() {
                             fontSize: '0.84rem',
                           }}
                         >
-                          <CheckCheck size={16} /> SERVED • Completed
+                          <CheckCheck size={16} /> READY TO SERVE
                         </div>
-                      ) : (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                            padding: '0.5rem 0.75rem',
-                            borderRadius: 'var(--radius-sm)',
-                            background: 'var(--status-unavailable-bg)',
-                            color: 'var(--status-unavailable-text)',
-                            fontWeight: 600,
-                            fontSize: '0.82rem',
-                          }}
-                        >
-                          <ShieldAlert size={15} />
-                          NOT PAID — Verify payment before serving
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            style={{ width: '100%' }}
+                            disabled={isBusy}
+                            onClick={() => handleAdminComplete(order._id)}
+                          >
+                            Mark Completed / Served
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

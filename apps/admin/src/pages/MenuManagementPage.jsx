@@ -76,7 +76,7 @@ export default function MenuManagementPage({ headingNote = '' }) {
   return (
     <div>
       {headingNote ? (
-        <div className="card" style={{ padding: '0.85rem 1.15rem', marginBottom: '1rem', background: 'var(--color-gold-soft)', borderColor: 'rgba(198,151,73,0.45)', fontSize: '0.86rem', color: '#543809' }}>
+        <div className="card" style={{ padding: '0.85rem 1.15rem', marginBottom: '1rem', background: 'var(--brand-navy-tint)', borderColor: 'var(--brand-silver)', fontSize: '0.86rem', color: 'var(--brand-navy)' }}>
           {headingNote}
         </div>
       ) : null}

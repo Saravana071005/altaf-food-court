@@ -35,18 +35,28 @@ export function DietIndicator({ isVeg = false }) {
 }
 
 export function OrderStatusBadge({ status, paymentStatus }) {
-  const normalized = paymentStatus
-    ? normalizeOrderStatus(status, paymentStatus)
-    : normalizeOrderStatus(status, status === ORDER_STATUS.ACCEPTED ? 'PAID' : 'PENDING');
+  const normalized = normalizeOrderStatus(status, paymentStatus);
 
+  if (normalized === ORDER_STATUS.NEW) {
+    return <span className="badge badge-limited">NEW</span>;
+  }
   if (normalized === ORDER_STATUS.PENDING) {
-    return <span className="badge badge-unavailable">NOT PAID</span>;
+    return <span className="badge badge-unavailable">PENDING</span>;
   }
   if (normalized === ORDER_STATUS.ACCEPTED) {
-    return <span className="badge badge-gold">ACCEPTED</span>;
+    return <span className="badge badge-silver">ACCEPTED</span>;
   }
-  if (normalized === ORDER_STATUS.SERVED) {
-    return <span className="badge badge-available">SERVED</span>;
+  if (normalized === ORDER_STATUS.PREPARING) {
+    return <span className="badge badge-limited">PREPARING</span>;
+  }
+  if (normalized === ORDER_STATUS.READY) {
+    return <span className="badge badge-available">READY</span>;
+  }
+  if (normalized === ORDER_STATUS.SERVED || normalized === ORDER_STATUS.COMPLETED) {
+    return <span className="badge badge-available">COMPLETED</span>;
+  }
+  if (normalized === ORDER_STATUS.REJECTED) {
+    return <span className="badge badge-unavailable">REJECTED</span>;
   }
   if (normalized === ORDER_STATUS.CANCELLED) {
     return <span className="badge badge-unavailable">CANCELLED</span>;

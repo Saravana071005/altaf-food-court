@@ -1,49 +1,90 @@
 export const ORDER_STATUS = {
+  NEW: 'NEW',
   PENDING: 'PENDING',
   ACCEPTED: 'ACCEPTED',
+  PREPARING: 'PREPARING',
+  READY: 'READY',
   SERVED: 'SERVED',
+  COMPLETED: 'COMPLETED',
+  REJECTED: 'REJECTED',
   CANCELLED: 'CANCELLED',
 };
 
+export const CHEF_VISIBLE_STATUSES = [
+  ORDER_STATUS.ACCEPTED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
+];
+
 export const NORMAL_ORDER_STATUSES = [
   ORDER_STATUS.ACCEPTED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
   ORDER_STATUS.SERVED,
+  ORDER_STATUS.COMPLETED,
 ];
 
 export const ORDER_STATUS_LIST = [
+  ORDER_STATUS.NEW,
   ORDER_STATUS.PENDING,
   ORDER_STATUS.ACCEPTED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
   ORDER_STATUS.SERVED,
+  ORDER_STATUS.COMPLETED,
+  ORDER_STATUS.REJECTED,
   ORDER_STATUS.CANCELLED,
 ];
 
 export const ORDER_PROGRESS_STEPS = [
   ORDER_STATUS.ACCEPTED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
   ORDER_STATUS.SERVED,
 ];
 
 export const ORDER_STATUS_LABELS = {
+  NEW: 'New Order',
   PENDING: 'Payment Pending',
   ACCEPTED: 'Accepted',
+  PREPARING: 'Preparing',
+  READY: 'Ready',
   SERVED: 'Served',
+  COMPLETED: 'Completed',
+  REJECTED: 'Rejected',
   CANCELLED: 'Cancelled',
 };
 
-/**
- * Maps legacy NEW / PREPARING / READY statuses safely onto the simplified workflow
- * without deleting or invalidating historical order documents.
- */
 export function normalizeOrderStatus(status, paymentStatus) {
   if (status === ORDER_STATUS.CANCELLED) return ORDER_STATUS.CANCELLED;
+  if (status === ORDER_STATUS.REJECTED) return ORDER_STATUS.REJECTED;
+  if (status === ORDER_STATUS.COMPLETED) return ORDER_STATUS.SERVED;
   if (status === ORDER_STATUS.SERVED) return ORDER_STATUS.SERVED;
-  if (status === ORDER_STATUS.ACCEPTED) {
-    return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
+  if (status === ORDER_STATUS.READY) return ORDER_STATUS.READY;
+  if (status === ORDER_STATUS.PREPARING) return ORDER_STATUS.PREPARING;
+  if (status === ORDER_STATUS.ACCEPTED) return ORDER_STATUS.ACCEPTED;
+  if (status === ORDER_STATUS.NEW) {
+    return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.NEW;
   }
   if (status === ORDER_STATUS.PENDING) {
     return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
   }
-  if (status === 'NEW' || status === 'PREPARING' || status === 'READY') {
-    return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
-  }
   return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
+}
+
+export function isKitchenVisibleStatus(status) {
+  return CHEF_VISIBLE_STATUSES.includes(status);
+}
+
+export function toCustomerDisplayStatus(status) {
+  if (status === ORDER_STATUS.CANCELLED || status === ORDER_STATUS.REJECTED) {
+    return ORDER_STATUS.CANCELLED;
+  }
+  if (status === ORDER_STATUS.SERVED || status === ORDER_STATUS.COMPLETED) {
+    return ORDER_STATUS.SERVED;
+  }
+  if (CHEF_VISIBLE_STATUSES.includes(status)) {
+    return ORDER_STATUS.ACCEPTED;
+  }
+  return ORDER_STATUS.PENDING;
 }

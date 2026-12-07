@@ -14,12 +14,22 @@ export function AvailabilityBadge({ availability }) {
   return <span className="badge badge-available"><CheckCircle2 size={12} /> Available</span>;
 }
 
-export default function ProductCard({ product, quantityInCart = 0, onAdd, onIncrement, onDecrement }) {
+export default function ProductCard({
+  product,
+  quantityInCart = 0,
+  onAdd,
+  onIncrement,
+  onDecrement,
+  onInspect,
+}) {
   const isUnavailable = product.availability === AVAILABILITY.UNAVAILABLE;
 
   return (
     <article className={`menu-card ${isUnavailable ? 'menu-card--unavailable' : ''}`}>
-      <div className="menu-card__media">
+      <div
+        className="menu-card__media"
+        onClick={() => (onInspect ? onInspect(product) : undefined)}
+      >
         <img
           src={resolveImageUrl(product.imageUrl, API_BASE_URL)}
           alt={product.productName}
@@ -37,7 +47,12 @@ export default function ProductCard({ product, quantityInCart = 0, onAdd, onIncr
 
       <div className="menu-card__body">
         <div className="menu-card__category">{product.categoryId?.name || 'Menu'}</div>
-        <h3 className="menu-card__title">{product.productName}</h3>
+        <h3
+          className="menu-card__title"
+          onClick={() => (onInspect ? onInspect(product) : undefined)}
+        >
+          {product.productName}
+        </h3>
         <p className="menu-card__desc">{product.description}</p>
 
         <div className="menu-card__footer">

@@ -4,13 +4,15 @@ import { Product } from '../models/Product.js';
 import { Table } from '../models/Table.js';
 import { AVAILABILITY } from '../constants/availability.js';
 import {
+  CHEF_VISIBLE_STATUSES,
+  isKitchenVisibleStatus,
   normalizeOrderStatus,
   ORDER_STATUS,
   ORDER_STATUS_LIST,
 } from '../constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../constants/payment.js';
 import { TABLE_COUNT, TABLE_OCCUPANCY } from '../constants/tables.js';
-import { emitRealtimeEvent } from '../services/socketService.js';
+import { emitRealtimeEvent, emitRoleEvent } from '../services/socketService.js';
 import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
 import {
   generateCancellationToken,
@@ -21,9 +23,15 @@ import { generateUniqueOrderCode } from '../utils/orderCode.js';
 
 const ADMIN_UPDATABLE_STATUSES = [
   ORDER_STATUS.ACCEPTED,
+  ORDER_STATUS.PREPARING,
+  ORDER_STATUS.READY,
   ORDER_STATUS.SERVED,
+  ORDER_STATUS.COMPLETED,
+  ORDER_STATUS.REJECTED,
   ORDER_STATUS.CANCELLED,
 ];
+
+const CHEF_UPDATABLE_STATUSES = [ORDER_STATUS.PREPARING, ORDER_STATUS.READY];
 
 export function buildOrderLookupQuery(idParam) {
   const decoded = decodeURIComponent(String(idParam || '')).trim();
@@ -40,55 +48,84 @@ export function sanitizeOrderForResponse(doc) {
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
   delete obj.cancellationTokenHash;
   delete obj.cancellationToken;
+  obj.orderType = obj.orderType || 'DINE_IN';
   obj.orderStatus = normalizeOrderStatus(obj.orderStatus, obj.paymentStatus);
   return obj;
 }
 
 export async function refreshTableOccupancy(tableNumber) {
+  if (!Number.isInteger(Number(tableNumber)) || Number(tableNumber) < 1) return;
+
   const activeOrdersExist = await Order.exists({
-    tableNumber,
-    orderStatus: { $ne: ORDER_STATUS.CANCELLED },
+    tableNumber: Number(tableNumber),
+    orderStatus: {
+      $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.REJECTED],
+    },
     $or: [
-      { orderStatus: { $ne: ORDER_STATUS.SERVED } },
+      { orderStatus: { $nin: [ORDER_STATUS.SERVED, ORDER_STATUS.COMPLETED] } },
       { paymentStatus: PAYMENT_STATUS.PENDING },
     ],
   });
 
   if (activeOrdersExist) {
     await Table.updateOne(
-      { tableNumber },
+      { tableNumber: Number(tableNumber) },
       { $set: { occupancyStatus: TABLE_OCCUPANCY.HAS_ACTIVE_ORDER } }
     );
   } else {
     await Table.updateOne(
-      { tableNumber, occupancyStatus: TABLE_OCCUPANCY.HAS_ACTIVE_ORDER },
+      { tableNumber: Number(tableNumber), occupancyStatus: TABLE_OCCUPANCY.HAS_ACTIVE_ORDER },
       { $set: { occupancyStatus: TABLE_OCCUPANCY.AVAILABLE } }
     );
   }
 }
 
-export const createOrder = asyncHandler(async (req, res) => {
-  const { tableNumber, items, paymentMethod, customerNote } = req.body || {};
+export function syncOrderRealtimeEvents(sanitizedOrder) {
+  emitRoleEvent(['ADMIN'], 'order:updated', { order: sanitizedOrder });
+  emitRealtimeEvent('order:updated', { order: sanitizedOrder });
 
-  const parsedTable = Number(tableNumber);
-  if (!Number.isInteger(parsedTable) || parsedTable < 1 || parsedTable > TABLE_COUNT) {
-    return sendError(res, `Valid dine-in tableNumber (1 to ${TABLE_COUNT}) is required.`, 400);
+  if (isKitchenVisibleStatus(sanitizedOrder.orderStatus)) {
+    emitRoleEvent(['CHEF'], 'kitchen:order:updated', { order: sanitizedOrder });
+  } else {
+    emitRoleEvent(['CHEF'], 'kitchen:order:removed', {
+      orderId: String(sanitizedOrder._id),
+      orderCode: sanitizedOrder.orderCode,
+    });
   }
+}
 
-  const tableExists = await Table.exists({ tableNumber: parsedTable });
-  if (!tableExists) {
-    return sendError(res, 'Scanned dining table record was not found.', 400);
+export const createOrder = asyncHandler(async (req, res) => {
+  const {
+    tableNumber,
+    orderType = 'DINE_IN',
+    items,
+    paymentMethod,
+    customerNote,
+  } = req.body || {};
+
+  const normalizedType = orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN';
+  let parsedTable = null;
+
+  if (normalizedType === 'DINE_IN') {
+    parsedTable = Number(tableNumber);
+    if (!Number.isInteger(parsedTable) || parsedTable < 1 || parsedTable > TABLE_COUNT) {
+      return sendError(res, `Valid dine-in tableNumber (1 to ${TABLE_COUNT}) is required.`, 400);
+    }
+
+    const tableExists = await Table.exists({ tableNumber: parsedTable });
+    if (!tableExists) {
+      return sendError(res, 'Scanned dining table record was not found.', 400);
+    }
   }
 
   if (![PAYMENT_METHODS.CASH, PAYMENT_METHODS.UPI].includes(paymentMethod)) {
-    return sendError(res, 'Only CASH or UPI dine-in payment methods are supported.', 400);
+    return sendError(res, 'Only CASH or UPI payment methods are supported.', 400);
   }
 
   if (!Array.isArray(items) || items.length === 0) {
     return sendError(res, 'Order must contain at least one menu item.', 400);
   }
 
-  // Re-validate every product directly from MongoDB to enforce Admin availability & latest prices
   const snapshotItems = [];
   for (const entry of items) {
     const qty = Number(entry.quantity);
@@ -131,23 +168,28 @@ export const createOrder = asyncHandler(async (req, res) => {
 
   const created = await Order.create({
     orderCode,
+    orderType: normalizedType,
     tableNumber: parsedTable,
     items: snapshotItems,
     totalAmount,
     paymentMethod,
     paymentStatus: PAYMENT_STATUS.PENDING,
-    orderStatus: ORDER_STATUS.PENDING,
+    orderStatus: ORDER_STATUS.NEW,
     customerNote: String(customerNote || '').trim(),
     cancellationTokenHash,
   });
 
-  await refreshTableOccupancy(parsedTable);
+  if (parsedTable) {
+    await refreshTableOccupancy(parsedTable);
+  }
 
   const sanitizedOrder = sanitizeOrderForResponse(created);
-  emitRealtimeEvent('order:created', { order: sanitizedOrder });
-  emitRealtimeEvent('table:updated', { tableNumber: parsedTable });
+  // Newly placed orders appear strictly on Admin dashboard only — NOT sent to Chef until Admin accepts
+  emitRoleEvent(['ADMIN'], 'order:created', { order: sanitizedOrder });
+  if (parsedTable) {
+    emitRealtimeEvent('table:updated', { tableNumber: parsedTable });
+  }
 
-  // Return plaintext cancellationToken once at creation; never store or broadcast it
   return sendSuccess(
     res,
     { ...sanitizedOrder, cancellationToken },
@@ -176,8 +218,34 @@ export const listOrders = asyncHandler(async (req, res) => {
 
   let sanitized = rawOrders.map(sanitizeOrderForResponse);
   if (status && ORDER_STATUS_LIST.includes(status)) {
-    sanitized = sanitized.filter((o) => o.orderStatus === status);
+    const normalizedFilter = normalizeOrderStatus(status);
+    sanitized = sanitized.filter((o) => o.orderStatus === normalizedFilter);
   }
+
+  return sendSuccess(res, sanitized);
+});
+
+export const listKitchenOrders = asyncHandler(async (req, res) => {
+  const { status, tableNumber } = req.query;
+  const filter = {
+    orderStatus: { $in: CHEF_VISIBLE_STATUSES },
+  };
+
+  if (status && CHEF_VISIBLE_STATUSES.includes(status)) {
+    filter.orderStatus = status;
+  }
+  if (tableNumber && Number.isInteger(Number(tableNumber))) {
+    filter.tableNumber = Number(tableNumber);
+  }
+
+  const rawOrders = await Order.find(filter)
+    .select('-cancellationTokenHash')
+    .sort({ acceptedAt: 1, createdAt: 1 })
+    .lean();
+
+  const sanitized = rawOrders
+    .map(sanitizeOrderForResponse)
+    .filter((ord) => isKitchenVisibleStatus(ord.orderStatus));
 
   return sendSuccess(res, sanitized);
 });
@@ -196,12 +264,102 @@ export const getOrderById = asyncHandler(async (req, res) => {
 });
 
 export const updateOrderStatus = asyncHandler(async (req, res) => {
-  const { orderStatus } = req.body || {};
+  const { orderStatus, reason } = req.body || {};
   if (!ADMIN_UPDATABLE_STATUSES.includes(orderStatus)) {
     return sendError(
       res,
-      'Invalid orderStatus. Allowed transitions are ACCEPTED, SERVED, or CANCELLED.',
+      'Invalid orderStatus for Admin update.',
       400
+    );
+  }
+
+  const targetStatus =
+    orderStatus === ORDER_STATUS.COMPLETED ? ORDER_STATUS.SERVED : orderStatus;
+
+  const query = buildOrderLookupQuery(req.params.id);
+  if (!query) {
+    return sendError(res, 'Order identifier is required.', 400);
+  }
+
+  const order = await Order.findOne(query);
+  if (!order) {
+    return sendError(res, 'Order not found.', 404);
+  }
+
+  const currentStatus = normalizeOrderStatus(order.orderStatus, order.paymentStatus);
+
+  if (currentStatus === ORDER_STATUS.CANCELLED || currentStatus === ORDER_STATUS.REJECTED) {
+    return sendError(res, `${currentStatus} orders cannot be modified.`, 409);
+  }
+
+  if (currentStatus === ORDER_STATUS.SERVED) {
+    return sendError(res, 'Completed/Served orders cannot change status.', 409);
+  }
+
+  if (targetStatus === ORDER_STATUS.ACCEPTED) {
+    if (![ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(currentStatus)) {
+      return sendError(res, `Order ${order.orderCode} is already ${currentStatus}.`, 409);
+    }
+    order.acceptedAt = order.acceptedAt || new Date();
+  }
+
+  if (targetStatus === ORDER_STATUS.PREPARING) {
+    if (currentStatus !== ORDER_STATUS.ACCEPTED) {
+      return sendError(res, 'Only ACCEPTED orders can move to PREPARING.', 409);
+    }
+    order.preparingAt = order.preparingAt || new Date();
+  }
+
+  if (targetStatus === ORDER_STATUS.READY) {
+    if (![ORDER_STATUS.ACCEPTED, ORDER_STATUS.PREPARING].includes(currentStatus)) {
+      return sendError(res, 'Only ACCEPTED or PREPARING orders can move to READY.', 409);
+    }
+    order.readyAt = order.readyAt || new Date();
+  }
+
+  if (targetStatus === ORDER_STATUS.SERVED) {
+    if (!CHEF_VISIBLE_STATUSES.includes(currentStatus)) {
+      return sendError(
+        res,
+        'Order must be accepted by Admin before it can be marked served/completed.',
+        409
+      );
+    }
+    order.completedAt = order.completedAt || new Date();
+  }
+
+  if (targetStatus === ORDER_STATUS.REJECTED) {
+    order.rejectedAt = new Date();
+    order.rejectedReason = String(reason || '').trim();
+    order.cancelledBy = 'ADMIN';
+  }
+
+  if (targetStatus === ORDER_STATUS.CANCELLED) {
+    order.cancelledAt = new Date();
+    order.cancelledBy = 'ADMIN';
+  }
+
+  order.orderStatus = targetStatus;
+  await order.save();
+
+  await refreshTableOccupancy(order.tableNumber);
+
+  const sanitized = sanitizeOrderForResponse(order);
+  syncOrderRealtimeEvents(sanitized);
+  if (order.tableNumber) {
+    emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  }
+
+  return sendSuccess(res, sanitized, `Order ${sanitized.orderCode} updated to ${sanitized.orderStatus}.`);
+});
+
+export const updateKitchenOrderStatus = asyncHandler(async (req, res) => {
+  const { orderStatus } = req.body || {};
+  if (!CHEF_UPDATABLE_STATUSES.includes(orderStatus)) {
+    return sendError(
+      res,
+      'Forbidden: Chef can only transition orders to PREPARING or READY.',
+      403
     );
   }
 
@@ -217,58 +375,39 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
 
   const currentStatus = normalizeOrderStatus(order.orderStatus, order.paymentStatus);
 
-  if (currentStatus === ORDER_STATUS.CANCELLED) {
-    return sendError(res, 'Cancelled orders cannot be modified.', 409);
+  if (!isKitchenVisibleStatus(currentStatus)) {
+    return sendError(
+      res,
+      'Forbidden: Chef can only modify Admin-accepted orders in the active kitchen queue.',
+      403
+    );
   }
 
-  if (currentStatus === ORDER_STATUS.SERVED) {
-    return sendError(res, 'Served orders are completed and cannot change status.', 409);
+  if (orderStatus === ORDER_STATUS.PREPARING && currentStatus !== ORDER_STATUS.ACCEPTED) {
+    return sendError(res, 'Only ACCEPTED orders can be marked PREPARING.', 409);
   }
 
-  if (orderStatus === ORDER_STATUS.ACCEPTED) {
-    if (order.paymentStatus !== PAYMENT_STATUS.PAID) {
-      return sendError(
-        res,
-        'Unpaid orders cannot be accepted until payment is verified as PAID.',
-        409
-      );
-    }
-    if (currentStatus === ORDER_STATUS.ACCEPTED) {
-      return sendError(res, `Order ${order.orderCode} is already ACCEPTED.`, 409);
-    }
-  }
-
-  if (orderStatus === ORDER_STATUS.SERVED) {
-    if (order.paymentStatus !== PAYMENT_STATUS.PAID) {
-      return sendError(
-        res,
-        'Unpaid orders cannot be served. Verify payment as PAID first.',
-        409
-      );
-    }
-    if (currentStatus !== ORDER_STATUS.ACCEPTED) {
-      return sendError(
-        res,
-        'Only paid orders in ACCEPTED status can be marked as SERVED.',
-        409
-      );
-    }
+  if (orderStatus === ORDER_STATUS.READY && currentStatus !== ORDER_STATUS.PREPARING) {
+    return sendError(res, 'Only PREPARING orders can be marked READY.', 409);
   }
 
   order.orderStatus = orderStatus;
-  if (orderStatus === ORDER_STATUS.CANCELLED) {
-    order.cancelledAt = new Date();
-    order.cancelledBy = 'ADMIN';
+  if (orderStatus === ORDER_STATUS.PREPARING) {
+    order.preparingAt = order.preparingAt || new Date();
+  } else if (orderStatus === ORDER_STATUS.READY) {
+    order.readyAt = order.readyAt || new Date();
   }
+
   await order.save();
 
-  await refreshTableOccupancy(order.tableNumber);
-
   const sanitized = sanitizeOrderForResponse(order);
-  emitRealtimeEvent('order:updated', { order: sanitized });
-  emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  syncOrderRealtimeEvents(sanitized);
 
-  return sendSuccess(res, sanitized, `Order ${sanitized.orderCode} updated to ${orderStatus}.`);
+  return sendSuccess(
+    res,
+    sanitized,
+    `Kitchen updated ${sanitized.orderCode} to ${sanitized.orderStatus}.`
+  );
 });
 
 export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
@@ -291,7 +430,7 @@ export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
 
   const currentStatus = normalizeOrderStatus(order.orderStatus, order.paymentStatus);
 
-  if (currentStatus === ORDER_STATUS.CANCELLED) {
+  if (currentStatus === ORDER_STATUS.CANCELLED || currentStatus === ORDER_STATUS.REJECTED) {
     return sendError(res, 'This order has already been cancelled.', 409);
   }
 
@@ -301,9 +440,9 @@ export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
 
   if (
     order.paymentStatus === PAYMENT_STATUS.PAID ||
-    currentStatus === ORDER_STATUS.ACCEPTED
+    CHEF_VISIBLE_STATUSES.includes(currentStatus)
   ) {
-    return sendError(res, 'Please contact restaurant staff to cancel this paid order.', 409);
+    return sendError(res, 'Please contact restaurant staff to cancel this accepted/paid order.', 409);
   }
 
   order.orderStatus = ORDER_STATUS.CANCELLED;
@@ -314,8 +453,10 @@ export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
   await refreshTableOccupancy(order.tableNumber);
 
   const sanitized = sanitizeOrderForResponse(order);
-  emitRealtimeEvent('order:updated', { order: sanitized });
-  emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  syncOrderRealtimeEvents(sanitized);
+  if (order.tableNumber) {
+    emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  }
 
   return sendSuccess(res, sanitized, `Order ${sanitized.orderCode} has been cancelled.`);
 });

@@ -9,14 +9,17 @@ import {
   AlertTriangle,
   X,
 } from 'lucide-react';
+import { BRAND } from '../../../../shared/constants/brand.js';
 import {
   normalizeOrderStatus,
   ORDER_STATUS,
+  toCustomerDisplayStatus,
 } from '../../../../shared/constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../../../../shared/constants/payment.js';
 import {
   formatCurrency,
   formatOrderDateTime,
+  formatTableNoBadge,
   resolveImageUrl,
 } from '../../../../shared/utils/formatters.js';
 import { API_BASE_URL, apiRequest, createRealtimeSocket } from '../api/client';
@@ -28,10 +31,15 @@ import { useOrdering } from '../context/OrderingContext';
 const ORDER_POLL_INTERVAL_MS = 3500;
 
 const STATUS_PROGRESSION_RANK = {
-  [ORDER_STATUS.PENDING]: 1,
-  [ORDER_STATUS.ACCEPTED]: 2,
-  [ORDER_STATUS.SERVED]: 3,
-  [ORDER_STATUS.CANCELLED]: 4,
+  [ORDER_STATUS.NEW]: 1,
+  [ORDER_STATUS.PENDING]: 2,
+  [ORDER_STATUS.ACCEPTED]: 3,
+  [ORDER_STATUS.PREPARING]: 4,
+  [ORDER_STATUS.READY]: 5,
+  [ORDER_STATUS.SERVED]: 6,
+  [ORDER_STATUS.COMPLETED]: 6,
+  [ORDER_STATUS.REJECTED]: 7,
+  [ORDER_STATUS.CANCELLED]: 7,
 };
 
 function normalizeOrderSnapshot(order) {
@@ -69,6 +77,7 @@ export default function OrderSuccessPage() {
   const location = useLocation();
   const {
     lastOrderCode,
+    activeTable,
     settings,
     showToast,
     getCancellationToken,
@@ -102,7 +111,7 @@ export default function OrderSuccessPage() {
           setOrder((prev) => pickFresherOrder(prev, data));
         }
       } catch {
-        // silently retain latest known order snapshot if a transient poll fails
+        // retain latest snapshot if transient poll fails
       } finally {
         pollInFlightRef.current = false;
         if (!signal?.aborted) {
@@ -144,7 +153,6 @@ export default function OrderSuccessPage() {
 
     socket.on('order:updated', handleOrderUpdated);
 
-    // Silent background HTTP polling fallback every 3.5s for serverless environments
     const pollTimer = window.setInterval(() => {
       if (!active) return;
       fetchLatestOrder(abortController.signal);
@@ -161,12 +169,14 @@ export default function OrderSuccessPage() {
 
   const upiUri = useMemo(() => {
     if (!order) return '';
-    return `upi://pay?pa=${encodeURIComponent(settings?.upiId || 'altaffoodcourt@upi')}&pn=${encodeURIComponent(settings?.upiMerchantName || 'Altaf Food Court')}&am=${Number(order.totalAmount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.orderCode)}`;
+    return `upi://pay?pa=${encodeURIComponent(settings?.upiId || 'altaffoodcourt@upi')}&pn=${encodeURIComponent(settings?.upiMerchantName || BRAND.name)}&am=${Number(order.totalAmount || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(order.orderCode)}`;
   }, [order, settings]);
+
+  const effectiveTable = order?.tableNumber || activeTable;
 
   if (loading) {
     return (
-      <CustomerLayout hasValidSession={false} showCartLink={false}>
+      <CustomerLayout hasValidSession={false} activeTable={effectiveTable} showCartLink={false}>
         <div className="container" style={{ padding: '3rem 1rem', textAlign: 'center' }}>
           <div className="card" style={{ padding: '2rem', maxWidth: 480, margin: '0 auto' }}>
             Loading order confirmation...
@@ -192,11 +202,12 @@ export default function OrderSuccessPage() {
   }
 
   const normalizedStatus = normalizeOrderStatus(order.orderStatus, order.paymentStatus);
+  const customerStatus = toCustomerDisplayStatus(normalizedStatus);
   const isPaid = order.paymentStatus === PAYMENT_STATUS.PAID;
-  const isPending = normalizedStatus === ORDER_STATUS.PENDING && !isPaid;
-  const isAccepted = normalizedStatus === ORDER_STATUS.ACCEPTED;
-  const isServed = normalizedStatus === ORDER_STATUS.SERVED;
-  const isCancelled = normalizedStatus === ORDER_STATUS.CANCELLED;
+  const isPending = customerStatus === ORDER_STATUS.PENDING && !isPaid;
+  const isAccepted = customerStatus === ORDER_STATUS.ACCEPTED;
+  const isServed = customerStatus === ORDER_STATUS.SERVED;
+  const isCancelled = customerStatus === ORDER_STATUS.CANCELLED;
 
   const hasCancelToken = Boolean(getCancellationToken(order));
   const canSelfCancel = isPending && hasCancelToken;
@@ -221,9 +232,9 @@ export default function OrderSuccessPage() {
   };
 
   return (
-    <CustomerLayout hasValidSession={true} showCartLink={false}>
+    <CustomerLayout hasValidSession={true} activeTable={effectiveTable} showCartLink={false}>
       <div className="container" style={{ padding: '1.5rem 1rem 3.5rem' }}>
-        <div className="card" style={{ maxWidth: 720, margin: '0 auto', padding: '1.7rem' }}>
+        <div className="card" style={{ maxWidth: 720, margin: '0 auto', padding: '1.75rem' }}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: '0.6rem' }}>
             <BrandLogo size="sm" />
             <div
@@ -245,10 +256,10 @@ export default function OrderSuccessPage() {
             >
               {isCancelled ? <XCircle size={28} /> : <CheckCircle2 size={28} />}
             </div>
-            <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', color: 'var(--color-burgundy-dark)' }}>
+            <h1 style={{ margin: 0, fontFamily: 'var(--font-heading)', color: 'var(--brand-navy)' }}>
               {isCancelled ? 'Order Cancelled' : isServed ? 'Order Served' : 'Order Confirmed'}
             </h1>
-            <p style={{ margin: 0, color: 'var(--color-muted)' }}>
+            <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
               {isCancelled
                 ? 'This dine-in order has been cancelled.'
                 : isServed
@@ -260,17 +271,17 @@ export default function OrderSuccessPage() {
           </div>
 
           <div className="order-code-spotlight">
-            <div style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'rgba(245,235,217,0.82)' }}>
-              Order Code • Dine-In
+            <div style={{ fontSize: '0.78rem', textTransform: 'uppercase', letterSpacing: '0.1em', color: 'var(--brand-silver)', fontWeight: 700 }}>
+              Order Code • {formatTableNoBadge(order.tableNumber, order.orderType)}
             </div>
             <div className="order-code-spotlight__code">{order.orderCode}</div>
-            <div style={{ fontSize: '0.92rem' }}>
-              Total: <strong>{formatCurrency(order.totalAmount)}</strong> • {formatOrderDateTime(order.createdAt)}
+            <div style={{ fontSize: '0.92rem', color: 'var(--brand-silver)' }}>
+              Total: <strong style={{ color: '#FFFFFF' }}>{formatCurrency(order.totalAmount)}</strong> • {formatOrderDateTime(order.createdAt)}
             </div>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', justifyContent: 'center', marginBottom: '1.15rem' }}>
-            <span className="badge badge-burgundy">
+            <span className="badge badge-navy">
               {order.paymentMethod === PAYMENT_METHODS.CASH ? <Banknote size={13} /> : <QrCode size={13} />}
               {order.paymentMethod}
             </span>
@@ -278,7 +289,7 @@ export default function OrderSuccessPage() {
               {isPaid ? 'PAID' : 'NOT PAID'}
             </span>
             {isAccepted ? (
-              <span className="badge badge-gold">ACCEPTED</span>
+              <span className="badge badge-silver">ACCEPTED</span>
             ) : null}
             {isServed ? (
               <span className="badge badge-available">SERVED</span>
@@ -303,9 +314,9 @@ export default function OrderSuccessPage() {
           ) : null}
 
           {order.paymentMethod === PAYMENT_METHODS.CASH && isPending ? (
-            <div style={{ padding: '1rem', borderRadius: 'var(--radius-md)', background: 'var(--color-gold-soft)', border: '1px solid rgba(198,151,73,0.55)', color: '#543809', marginBottom: '1rem' }}>
+            <div style={{ padding: '1rem', borderRadius: 'var(--radius-md)', background: 'var(--brand-navy-tint)', border: '1px solid var(--brand-silver)', color: 'var(--brand-navy)', marginBottom: '1rem' }}>
               <strong>Cash Payment — Code {order.orderCode}</strong>
-              <div style={{ fontSize: '0.9rem', marginTop: 2 }}>
+              <div style={{ fontSize: '0.9rem', marginTop: 2, color: 'var(--text-secondary)' }}>
                 Please visit the billing counter and share your order code to complete cash payment.
               </div>
             </div>
@@ -317,25 +328,30 @@ export default function OrderSuccessPage() {
                 <img
                   src={resolveImageUrl(settings.upiQrImageUrl, API_BASE_URL)}
                   alt="UPI QR"
-                  style={{ width: 168, height: 168, objectFit: 'contain', background: '#fff', padding: 6, borderRadius: 10 }}
+                  style={{ width: 168, height: 168, objectFit: 'contain', background: '#FFFFFF', padding: 6, borderRadius: 10, border: '1px solid var(--border-default)' }}
                 />
               ) : (
                 <QrCodeDisplay value={upiUri} size={164} />
               )}
-              <strong>Scan &amp; pay {formatCurrency(order.totalAmount)}</strong>
+              <strong style={{ color: 'var(--brand-navy)' }}>Scan &amp; pay {formatCurrency(order.totalAmount)}</strong>
             </div>
           ) : null}
 
-          <div style={{ border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: '1rem', background: 'var(--color-ivory)' }}>
-            <h2 style={{ margin: '0 0 0.7rem', fontFamily: 'var(--font-display)', fontSize: '1.12rem', color: 'var(--color-burgundy-dark)' }}>
+          <div style={{ border: '1px solid var(--border-default)', borderRadius: 'var(--radius-md)', padding: '1rem', background: 'var(--bg-primary)' }}>
+            <h2 style={{ margin: '0 0 0.7rem', fontFamily: 'var(--font-heading)', fontSize: '1.12rem', color: 'var(--brand-navy)' }}>
               Ordered Items
             </h2>
             {order.items.map((i, idx) => (
-              <div key={`${i.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', marginBottom: 4 }}>
+              <div key={`${i.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', marginBottom: 4, color: 'var(--text-primary)' }}>
                 <span>{i.productName} × {i.quantity} ({formatCurrency(i.unitPrice)} each)</span>
                 <strong>{formatCurrency(i.lineTotal)}</strong>
               </div>
             ))}
+            {order.customerNote ? (
+              <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed var(--border-strong)', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                <strong style={{ color: 'var(--brand-navy)' }}>Note:</strong> {order.customerNote}
+              </div>
+            ) : null}
             <div className="summary-line summary-line--total">
               <span>Total Amount</span>
               <span>{formatCurrency(order.totalAmount)}</span>
@@ -366,7 +382,7 @@ export default function OrderSuccessPage() {
                 marginTop: '1.1rem',
                 padding: '0.9rem 1rem',
                 borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--color-border)',
+                border: '1px solid var(--border-default)',
                 background: 'var(--color-surface)',
                 display: 'flex',
                 flexWrap: 'wrap',
@@ -377,7 +393,7 @@ export default function OrderSuccessPage() {
             >
               {canSelfCancel ? (
                 <>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--color-muted)' }}>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
                     Need to cancel before your payment is verified?
                   </div>
                   <button
@@ -390,12 +406,12 @@ export default function OrderSuccessPage() {
                   </button>
                 </>
               ) : isPending && !hasCancelToken ? (
-                <div style={{ fontSize: '0.85rem', color: 'var(--color-muted)' }}>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                   Self-cancellation is available only on the device session that placed this order.
                 </div>
               ) : (
                 <>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--color-burgundy-dark)', fontWeight: 600 }}>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--brand-navy)', fontWeight: 600 }}>
                     Please contact restaurant staff to cancel this paid order.
                   </div>
                   <button type="button" className="btn btn-outline btn-sm" disabled>
@@ -419,7 +435,7 @@ export default function OrderSuccessPage() {
           <div className="modal-card modal-card--sm">
             <div className="modal-header">
               <div className="modal-title-row">
-                <span className="modal-icon-circle" style={{ background: '#fee2e2', color: '#b91c1c' }}>
+                <span className="modal-icon-circle" style={{ background: 'var(--status-unavailable-bg)', color: 'var(--status-unavailable-text)' }}>
                   <AlertTriangle size={20} />
                 </span>
                 <h3 id="cancel-order-title" className="modal-title">Cancel Order {order.orderCode}?</h3>
@@ -434,7 +450,7 @@ export default function OrderSuccessPage() {
               </button>
             </div>
             <div className="modal-body">
-              <p style={{ margin: 0, color: 'var(--color-charcoal-soft)', lineHeight: 1.55 }}>
+              <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                 Are you sure you want to cancel your dine-in order <strong>{order.orderCode}</strong>? Once cancelled, it will not be sent to the kitchen.
               </p>
             </div>

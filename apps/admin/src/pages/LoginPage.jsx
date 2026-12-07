@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Lock, KeyRound } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff, Lock, ShieldCheck, ChefHat, ArrowRight } from 'lucide-react';
 import BrandLogo from '../components/BrandLogo';
+import { apiRequest } from '../api/client';
 import { useAdmin } from '../context/AdminContext';
 
 export default function LoginPage() {
-  const { user, login, health, showToast } = useAdmin();
+  const { user, login, setupInitialAccounts, health, showToast } = useAdmin();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -15,7 +16,33 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  // First-time owner & chef setup (active only when no Admin user exists yet)
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupForm, setSetupForm] = useState({
+    adminId: '',
+    adminName: 'Althaf Owner Admin',
+    adminPassword: '',
+    chefId: '',
+    chefName: 'Kitchen Chef',
+    chefPassword: '',
+  });
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/auth/setup-status')
+      .then((res) => {
+        if (active) setNeedsSetup(Boolean(res?.needsSetup));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   if (user) {
+    if (user.role === 'CHEF') {
+      return <Navigate to="/kitchen" replace />;
+    }
     return <Navigate to={location.state?.from || '/dashboard'} replace />;
   }
 
@@ -29,11 +56,35 @@ export default function LoginPage() {
 
     setSubmitting(true);
     try {
-      await login(adminId.trim(), password);
-      showToast('Signed in to Altaf Food Court Master Control.', 'success');
+      await login(adminId.trim(), password, 'ADMIN');
+      showToast('Signed in to ALTHAF FOOD COURT Admin Dashboard.', 'success');
       navigate(location.state?.from || '/dashboard', { replace: true });
     } catch (err) {
       setErrorMsg(err.message || 'Authentication failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleInitialSetup = async (e) => {
+    e.preventDefault();
+    setErrorMsg('');
+    if (!setupForm.adminId.trim() || setupForm.adminPassword.length < 6) {
+      setErrorMsg('Admin ID and a password (min 6 chars) are required.');
+      return;
+    }
+    if ((setupForm.chefId.trim() || setupForm.chefPassword) && setupForm.chefPassword.length < 6) {
+      setErrorMsg('Chef password must be at least 6 characters.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await setupInitialAccounts(setupForm);
+      showToast('Owner Admin & Chef accounts initialized securely.', 'success');
+      navigate('/dashboard', { replace: true });
+    } catch (err) {
+      setErrorMsg(err.message || 'Setup failed.');
     } finally {
       setSubmitting(false);
     }
@@ -48,11 +99,11 @@ export default function LoginPage() {
             style={{
               margin: '1rem 0 0.35rem',
               fontFamily: 'var(--font-display)',
-              fontSize: '1.6rem',
-              color: 'var(--color-burgundy-dark)',
+              fontSize: '1.55rem',
+              color: 'var(--brand-navy)',
             }}
           >
-            Owner &amp; Kitchen Sign In
+            {needsSetup ? 'Initial Owner & Kitchen Setup' : 'Admin Portal Sign In'}
           </h1>
           <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.45rem' }}>
             <span className={`badge ${health?.dbConnected ? 'badge-available' : 'badge-limited'}`}>
@@ -63,89 +114,139 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div>
-            <label htmlFor="admin-id" className="form-label">Admin ID</label>
-            <input
-              id="admin-id"
-              type="text"
-              className="input-field"
-              value={adminId}
-              onChange={(e) => setAdminId(e.target.value)}
-              placeholder="ALTAF-ADMIN"
-              autoComplete="username"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="admin-pass" className="form-label">Password</label>
-            <div style={{ position: 'relative' }}>
-              <input
-                id="admin-pass"
-                type={showPassword ? 'text' : 'password'}
-                className="input-field"
-                style={{ paddingRight: '2.7rem' }}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password"
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((s) => !s)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                style={{
-                  position: 'absolute',
-                  right: '0.6rem',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  border: 'none',
-                  background: 'transparent',
-                  color: 'var(--color-muted)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                }}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
+        {needsSetup ? (
+          <form onSubmit={handleInitialSetup} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            <div style={{ fontSize: '0.82rem', color: 'var(--color-muted)', padding: '0.6rem 0.75rem', borderRadius: 8, background: 'var(--color-ivory)', border: '1px solid var(--color-border)' }}>
+              No Admin user exists yet. Configure your initial Owner Admin and optional Kitchen Chef credentials below.
             </div>
-          </div>
+            <div>
+              <label htmlFor="setup-admin-id" className="form-label">Owner Admin ID *</label>
+              <input
+                id="setup-admin-id"
+                type="text"
+                className="input-field"
+                value={setupForm.adminId}
+                onChange={(e) => setSetupForm((p) => ({ ...p, adminId: e.target.value }))}
+                placeholder="Enter Admin ID"
+              />
+            </div>
+            <div>
+              <label htmlFor="setup-admin-pass" className="form-label">Owner Admin Password * (min 6 chars)</label>
+              <input
+                id="setup-admin-pass"
+                type="password"
+                className="input-field"
+                value={setupForm.adminPassword}
+                onChange={(e) => setSetupForm((p) => ({ ...p, adminPassword: e.target.value }))}
+                placeholder="Enter strong Admin password"
+              />
+            </div>
+            <hr style={{ border: 'none', borderTop: '1px dashed var(--color-border)' }} />
+            <div>
+              <label htmlFor="setup-chef-id" className="form-label">Initial Chef ID (optional)</label>
+              <input
+                id="setup-chef-id"
+                type="text"
+                className="input-field"
+                value={setupForm.chefId}
+                onChange={(e) => setSetupForm((p) => ({ ...p, chefId: e.target.value }))}
+                placeholder="Enter Chef ID (e.g. CHEF-01)"
+              />
+            </div>
+            <div>
+              <label htmlFor="setup-chef-pass" className="form-label">Initial Chef Password</label>
+              <input
+                id="setup-chef-pass"
+                type="password"
+                className="input-field"
+                value={setupForm.chefPassword}
+                onChange={(e) => setSetupForm((p) => ({ ...p, chefPassword: e.target.value }))}
+                placeholder="Enter strong Chef password"
+              />
+            </div>
 
-          {errorMsg ? <div className="form-error" role="alert" style={{ fontWeight: 600 }}>{errorMsg}</div> : null}
+            {errorMsg ? <div className="form-error" role="alert" style={{ fontWeight: 600 }}>{errorMsg}</div> : null}
 
-          <button type="submit" className="btn btn-primary btn-lg" disabled={submitting} style={{ width: '100%' }}>
-            <Lock size={17} />
-            {submitting ? 'Authenticating...' : 'Login to Master Control'}
-          </button>
-        </form>
+            <button type="submit" className="btn btn-primary btn-lg" disabled={submitting} style={{ width: '100%' }}>
+              <ShieldCheck size={17} />
+              {submitting ? 'Creating Accounts...' : 'Initialize Admin & Chef'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            <div>
+              <label htmlFor="admin-id" className="form-label">Admin ID / Username</label>
+              <input
+                id="admin-id"
+                type="text"
+                className="input-field"
+                value={adminId}
+                onChange={(e) => setAdminId(e.target.value)}
+                placeholder="Enter your Admin ID"
+                autoComplete="username"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="admin-pass" className="form-label">Password</label>
+              <div style={{ position: 'relative' }}>
+                <input
+                  id="admin-pass"
+                  type={showPassword ? 'text' : 'password'}
+                  className="input-field"
+                  style={{ paddingRight: '2.7rem' }}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  style={{
+                    position: 'absolute',
+                    right: '0.6rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--color-muted)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                  }}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+
+            {errorMsg ? <div className="form-error" role="alert" style={{ fontWeight: 600 }}>{errorMsg}</div> : null}
+
+            <button type="submit" className="btn btn-primary btn-lg" disabled={submitting} style={{ width: '100%' }}>
+              <Lock size={17} />
+              {submitting ? 'Authenticating...' : 'Sign In as Admin'}
+            </button>
+          </form>
+        )}
 
         <div
           style={{
-            marginTop: '1.2rem',
-            padding: '0.85rem 1rem',
-            borderRadius: 'var(--radius-md)',
-            background: 'var(--color-ivory)',
-            border: '1px dashed var(--color-gold)',
+            marginTop: '1.25rem',
+            paddingTop: '1rem',
+            borderTop: '1px solid var(--color-border)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
             fontSize: '0.84rem',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-            <strong style={{ color: 'var(--color-burgundy-dark)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <KeyRound size={14} /> Default Seeded Credentials
-            </strong>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setAdminId('ALTAF-ADMIN');
-                setPassword('Altaf@2026');
-                setErrorMsg('');
-              }}
-            >
-              Fill Default
-            </button>
-          </div>
-          <div>Admin ID: <code>ALTAF-ADMIN</code> • Password: <code>Altaf@2026</code></div>
+          <span style={{ color: 'var(--color-muted)' }}>Kitchen Team?</span>
+          <Link to="/chef/login" className="btn btn-outline btn-sm">
+            <ChefHat size={15} /> Go to Chef Login <ArrowRight size={14} />
+          </Link>
         </div>
       </div>
     </div>

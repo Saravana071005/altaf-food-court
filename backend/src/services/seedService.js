@@ -61,16 +61,35 @@ const SEED_PRODUCTS = [
 ];
 
 export async function seedInitialDatabase() {
-  // 1. Default Owner Admin User
-  const existingAdmin = await User.findOne({ adminId: env.adminDefaultId });
-  if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash(env.adminDefaultPassword, 10);
-    await User.create({
-      adminId: env.adminDefaultId,
-      name: 'Altaf Owner Admin',
-      role: 'OWNER',
-      passwordHash,
-    });
+  // 1. Initialize Admin & Chef accounts from backend env ONLY if absent in MongoDB (never resets existing passwords on restart)
+  if (env.adminUsername && env.adminPassword) {
+    const existingAdmin = await User.findOne({ adminId: env.adminUsername });
+    if (!existingAdmin) {
+      const passwordHash = await bcrypt.hash(env.adminPassword, 10);
+      await User.create({
+        adminId: env.adminUsername,
+        name: 'Altaf Owner Admin',
+        role: 'ADMIN',
+        passwordHash,
+        isActive: true,
+        createdBy: 'ENV_INIT',
+      });
+    }
+  }
+
+  if (env.chefUsername && env.chefPassword) {
+    const existingChef = await User.findOne({ adminId: env.chefUsername });
+    if (!existingChef) {
+      const chefHash = await bcrypt.hash(env.chefPassword, 10);
+      await User.create({
+        adminId: env.chefUsername,
+        name: 'Altaf Kitchen Chef',
+        role: 'CHEF',
+        passwordHash: chefHash,
+        isActive: true,
+        createdBy: 'ENV_INIT',
+      });
+    }
   }
 
   // 2. Default Restaurant Settings
@@ -187,22 +206,4 @@ export async function seedInitialDatabase() {
       }
     }
   }
-
-  // 6. Safe, non-destructive compatibility migration for historical orders using legacy statuses
-  await Promise.all([
-    Order.updateMany(
-      {
-        orderStatus: { $in: ['NEW', 'PREPARING', 'READY'] },
-        paymentStatus: PAYMENT_STATUS.PAID,
-      },
-      { $set: { orderStatus: ORDER_STATUS.ACCEPTED } }
-    ),
-    Order.updateMany(
-      {
-        orderStatus: { $in: ['NEW', 'PREPARING', 'READY'] },
-        paymentStatus: { $ne: PAYMENT_STATUS.PAID },
-      },
-      { $set: { orderStatus: ORDER_STATUS.PENDING } }
-    ),
-  ]);
 }

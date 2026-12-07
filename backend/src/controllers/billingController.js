@@ -6,6 +6,7 @@ import {
   buildOrderLookupQuery,
   refreshTableOccupancy,
   sanitizeOrderForResponse,
+  syncOrderRealtimeEvents,
 } from './orderController.js';
 import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
 
@@ -16,7 +17,9 @@ export const getBilling = asyncHandler(async (req, res) => {
     .lean();
   const orders = rawOrders.map(sanitizeOrderForResponse);
 
-  const nonCancelled = orders.filter((o) => o.orderStatus !== ORDER_STATUS.CANCELLED);
+  const nonCancelled = orders.filter(
+    (o) => ![ORDER_STATUS.CANCELLED, ORDER_STATUS.REJECTED].includes(o.orderStatus)
+  );
   const pendingCashTotal = nonCancelled
     .filter(
       (o) =>
@@ -61,8 +64,8 @@ export const markOrderPaymentPaid = asyncHandler(async (req, res) => {
 
   const currentStatus = normalizeOrderStatus(order.orderStatus, order.paymentStatus);
 
-  if (currentStatus === ORDER_STATUS.CANCELLED) {
-    return sendError(res, 'Cancelled orders cannot be marked as paid.', 400);
+  if (currentStatus === ORDER_STATUS.CANCELLED || currentStatus === ORDER_STATUS.REJECTED) {
+    return sendError(res, `${currentStatus} orders cannot be marked as paid.`, 400);
   }
 
   if (order.paymentStatus === PAYMENT_STATUS.PAID) {
@@ -71,20 +74,23 @@ export const markOrderPaymentPaid = asyncHandler(async (req, res) => {
 
   order.paymentStatus = PAYMENT_STATUS.PAID;
   order.paidAt = order.paidAt || new Date();
-  if (currentStatus !== ORDER_STATUS.SERVED) {
+  if ([ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(currentStatus)) {
     order.orderStatus = ORDER_STATUS.ACCEPTED;
+    order.acceptedAt = order.acceptedAt || new Date();
   }
   await order.save();
 
   await refreshTableOccupancy(order.tableNumber);
 
   const updated = sanitizeOrderForResponse(order);
-  emitRealtimeEvent('order:updated', { order: updated });
-  emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  syncOrderRealtimeEvents(updated);
+  if (order.tableNumber) {
+    emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
+  }
 
   return sendSuccess(
     res,
     updated,
-    `Payment confirmed for ${updated.orderCode}. Order is now ACCEPTED.`
+    `Payment confirmed for ${updated.orderCode}. Order is ${updated.orderStatus}.`
   );
 });

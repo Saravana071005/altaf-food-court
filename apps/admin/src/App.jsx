@@ -5,6 +5,7 @@ import ToastContainer from './components/ToastContainer';
 import { AdminProvider, useAdmin } from './context/AdminContext';
 
 import LoginPage from './pages/LoginPage';
+import ChefLoginPage from './pages/ChefLoginPage';
 import DashboardPage from './pages/DashboardPage';
 import MenuManagementPage from './pages/MenuManagementPage';
 import CategoriesPage from './pages/CategoriesPage';
@@ -19,6 +20,33 @@ import BillingPage from './pages/BillingPage';
 import OrderHistoryPage from './pages/OrderHistoryPage';
 import SettingsPage from './pages/SettingsPage';
 
+function RequireRole({ allowedRoles, children }) {
+  const { user, authChecking } = useAdmin();
+
+  if (authChecking) return null;
+  if (!user) {
+    const loginPath = allowedRoles.includes('CHEF') && !allowedRoles.includes('ADMIN')
+      ? '/chef/login'
+      : '/login';
+    return <Navigate to={loginPath} replace />;
+  }
+
+  if (!allowedRoles.includes(user.role)) {
+    const fallback = user.role === 'CHEF' ? '/kitchen' : '/dashboard';
+    return <Navigate to={fallback} replace />;
+  }
+
+  return children;
+}
+
+function RoleDefaultRedirect() {
+  const { user } = useAdmin();
+  if (user?.role === 'CHEF') {
+    return <Navigate to="/kitchen" replace />;
+  }
+  return <Navigate to="/dashboard" replace />;
+}
+
 function AdminRoutesShell() {
   const { toasts, dismissToast } = useAdmin();
 
@@ -26,28 +54,125 @@ function AdminRoutesShell() {
     <>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/chef/login" element={<ChefLoginPage />} />
+
         <Route path="/" element={<AdminLayout />}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<DashboardPage />} />
+          <Route index element={<RoleDefaultRedirect />} />
+
+          <Route
+            path="dashboard"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <DashboardPage />
+              </RequireRole>
+            }
+          />
           <Route
             path="menu"
             element={
-              <MenuManagementPage headingNote="Master Control Center: Create, edit, toggle availability (AVAILABLE / LIMITED / UNAVAILABLE), manage visibility, prices, and Cloudinary images — changes sync immediately to Customer Ordering and Public Availability." />
+              <RequireRole allowedRoles={['ADMIN']}>
+                <MenuManagementPage headingNote="Master Control Center: Create, edit, toggle availability (AVAILABLE / LIMITED / UNAVAILABLE), manage visibility, prices, and Cloudinary images — changes sync immediately to Customer Ordering and Public Availability." />
+              </RequireRole>
             }
           />
-          <Route path="products" element={<MenuManagementPage />} />
-          <Route path="categories" element={<CategoriesPage />} />
-          <Route path="food-availability" element={<FoodAvailabilityPage />} />
-          <Route path="prices" element={<PriceManagementPage />} />
-          <Route path="images" element={<ImageManagementPage />} />
-          <Route path="orders" element={<LiveOrdersPage />} />
-          <Route path="kitchen" element={<KitchenDashboardPage />} />
-          <Route path="tables" element={<TableManagementPage />} />
-          <Route path="qr-codes" element={<QrCodesPage />} />
-          <Route path="billing" element={<BillingPage />} />
-          <Route path="history" element={<OrderHistoryPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route
+            path="products"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <MenuManagementPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="categories"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <CategoriesPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="food-availability"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <FoodAvailabilityPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="prices"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <PriceManagementPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="images"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <ImageManagementPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="orders"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <LiveOrdersPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="kitchen"
+            element={
+              <RequireRole allowedRoles={['ADMIN', 'CHEF']}>
+                <KitchenDashboardPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="tables"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <TableManagementPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="qr-codes"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <QrCodesPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="billing"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <BillingPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="history"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <OrderHistoryPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <SettingsPage />
+              </RequireRole>
+            }
+          />
+
+          <Route path="*" element={<RoleDefaultRedirect />} />
         </Route>
       </Routes>
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

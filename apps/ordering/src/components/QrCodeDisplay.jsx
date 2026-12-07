@@ -10,7 +10,7 @@ export default function QrCodeDisplay({ value, size = 160, alt = 'QR Code' }) {
     QRCode.toDataURL(value, {
       width: Math.max(size * 2, 280),
       margin: 2,
-      color: { dark: '#4D0C17', light: '#FFFFFF' },
+      color: { dark: '#172947', light: '#FFFFFF' },
     })
       .then((url) => { if (active) setDataUrl(url); })
       .catch(() => {});
@@ -19,7 +19,20 @@ export default function QrCodeDisplay({ value, size = 160, alt = 'QR Code' }) {
 
   if (!dataUrl) {
     return (
-      <div style={{ width: size, height: size, background: '#f5ebd9', borderRadius: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: '#6e1423', fontSize: '0.78rem' }}>
+      <div
+        style={{
+          width: size,
+          height: size,
+          background: '#EEF2F8',
+          borderRadius: 10,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#172947',
+          fontSize: '0.78rem',
+          fontWeight: 600,
+        }}
+      >
         Generating...
       </div>
     );
@@ -31,7 +44,14 @@ export default function QrCodeDisplay({ value, size = 160, alt = 'QR Code' }) {
       alt={alt}
       width={size}
       height={size}
-      style={{ width: size, height: size, borderRadius: 10, background: '#fff', padding: 6, border: '1px solid rgba(110, 20, 35, 0.16)' }}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: 10,
+        background: '#FFFFFF',
+        padding: 6,
+        border: '1px solid #DCE3EC',
+      }}
     />
   );
 }

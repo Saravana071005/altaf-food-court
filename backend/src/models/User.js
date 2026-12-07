@@ -1,5 +1,11 @@
 import mongoose from 'mongoose';
 
+export function normalizeUserRole(role) {
+  if (role === 'OWNER' || role === 'ADMIN') return 'ADMIN';
+  if (role === 'CHEF') return 'CHEF';
+  return role || 'STAFF';
+}
+
 const userSchema = new mongoose.Schema(
   {
     adminId: {
@@ -15,12 +21,21 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['OWNER', 'CHEF', 'STAFF'],
-      default: 'OWNER',
+      enum: ['ADMIN', 'CHEF', 'OWNER', 'STAFF'],
+      default: 'ADMIN',
     },
     passwordHash: {
       type: String,
       required: true,
+    },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    createdBy: {
+      type: String,
+      default: '',
+      trim: true,
     },
   },
   { timestamps: true }

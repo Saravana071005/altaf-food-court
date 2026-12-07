@@ -1,13 +1,14 @@
 import fallbackBowlImage from '../assets/chicken-fried-rice-bowl.jpg';
 
 export const FOOD_THEME = {
-  background: '#000000',
-  secondaryBackground: '#080808',
-  gold: '#D6A642',
-  amber: '#FFAA32',
-  burgundy: '#650D18',
-  textPrimary: '#FFFFFF',
-  textSecondary: '#C8C8C8',
+  navyPrimary: '#172947',
+  navySecondary: '#1B2E4C',
+  backgroundPrimary: '#F5F7FA',
+  surfaceWhite: '#FFFFFF',
+  lightSilver: '#C7D2E2',
+  textPrimary: '#172947',
+  textSecondary: '#64748B',
+  borderDefault: '#DCE3EC',
 };
 
 export const FRAME_COUNT = 118;
@@ -40,12 +41,13 @@ export function getFrameIndexFromProgress(scrollProgress) {
 
 export const AVAILABILITY_SECTION_COPY = {
   eyebrow: 'Live Kitchen Menu',
-  headline: 'Your favourites are ready.',
-  paragraph: "Explore our available products and discover today's menu.",
+  headline: 'Your favourites are prepared fresh.',
+  paragraph:
+    "Explore today's live dish availability, browse categories, and inspect portion status before dining at ALTHAF FOOD COURT.",
 };
 
 export const FINAL_CTA_COPY = {
-  eyebrow: 'Experience Altaf',
-  headline: 'Bring on the flavour.',
-  paragraph: 'Explore the menu. Choose your favourites. Enjoy ALTAF FOOD COURT.',
+  eyebrow: 'ALTHAF FOOD COURT Dining',
+  headline: 'Authentic flavour, freshly served.',
+  paragraph: 'Browse live kitchen availability, scan your table QR when seated, and enjoy every signature dish.',
 };

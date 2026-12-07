@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, X, RotateCcw, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Search, X, RotateCcw, AlertTriangle, RefreshCw, Utensils, SlidersHorizontal } from 'lucide-react';
 import { AVAILABILITY } from '../../../../shared/constants/availability.js';
+import { BRAND, formatBrandDisplayName } from '../../../../shared/constants/brand.js';
+import { formatCurrency, formatTableNoBadge, resolveImageUrl } from '../../../../shared/utils/formatters.js';
+import { API_BASE_URL } from '../api/client';
+import BrandLogo from '../components/BrandLogo';
 import CustomerLayout from '../components/CustomerLayout';
 import PreparingMenuLoader from '../components/PreparingMenuLoader';
-import ProductCard from '../components/ProductCard';
+import ProductCard, { AvailabilityBadge } from '../components/ProductCard';
 import StickyMiniCart from '../components/StickyMiniCart';
 import { useOrdering } from '../context/OrderingContext';
 
 const MIN_PREP_DISPLAY_MS = 1150;
+const SPICE_OPTIONS = ['Regular', 'Mild', 'Extra Spicy'];
 
 export default function OrderPage() {
   const [searchParams] = useSearchParams();
@@ -25,6 +30,8 @@ export default function OrderPage() {
     loadSharedMenuData,
     lockTableFromQr,
     getCartForTable,
+    getItemPreference,
+    setItemPreference,
     addToCart,
     updateCartQuantity,
     showToast,
@@ -39,6 +46,10 @@ export default function OrderPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [availabilityFilter, setAvailabilityFilter] = useState('all');
+
+  const [inspectedProduct, setInspectedProduct] = useState(null);
+  const [spiceChoice, setSpiceChoice] = useState('Regular');
+  const [customNote, setCustomNote] = useState('');
 
   useEffect(() => {
     const result = lockTableFromQr(rawTableParam);
@@ -98,6 +109,31 @@ export default function OrderPage() {
     });
   }, [products, searchQuery, selectedCategory, availabilityFilter]);
 
+  const openDishCustomization = (product) => {
+    const existingPref = resolvedTable ? getItemPreference(resolvedTable, product._id) : null;
+    setSpiceChoice(existingPref?.spiceLevel || 'Regular');
+    setCustomNote(existingPref?.note || '');
+    setInspectedProduct(product);
+  };
+
+  const handleSaveDishCustomization = () => {
+    if (!inspectedProduct || !resolvedTable) return;
+    const isDefault = spiceChoice === 'Regular' && !customNote.trim();
+    setItemPreference(
+      resolvedTable,
+      inspectedProduct._id,
+      inspectedProduct.productName,
+      isDefault ? null : { spiceLevel: spiceChoice, note: customNote }
+    );
+    const inCart = cartItems.some((c) => c.productMongoId === inspectedProduct._id);
+    if (!inCart && inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE) {
+      addToCart(resolvedTable, inspectedProduct);
+    } else {
+      showToast(`Saved preparation preference for ${inspectedProduct.productName}.`, 'success');
+    }
+    setInspectedProduct(null);
+  };
+
   if (!resolvedTable) {
     return (
       <CustomerLayout hasValidSession={false} showCartLink={false}>
@@ -106,7 +142,7 @@ export default function OrderPage() {
             <div className="empty-state__icon"><AlertTriangle size={26} /></div>
             <h2 className="empty-state__title">Table QR Scan Required</h2>
             <p className="empty-state__desc">
-              Please scan the QR code placed on your dining table at Altaf Food Court to view our live menu.
+              Please scan the QR code placed on your dining table at {BRAND.name} to view our live menu.
             </p>
           </div>
         </div>
@@ -114,12 +150,11 @@ export default function OrderPage() {
     );
   }
 
-  // Wait for both minimum ~1s animation display AND real backend API loading completion
   if (!minDelayElapsed || loading) {
     return (
-      <CustomerLayout hasValidSession={false} showCartLink={false}>
+      <CustomerLayout hasValidSession={false} activeTable={resolvedTable} showCartLink={false}>
         <PreparingMenuLoader
-          heading="Welcome to ALTAF FOOD COURT"
+          heading={`Welcome to ${BRAND.name}`}
           message="Preparing Your Menu..."
         />
       </CustomerLayout>
@@ -128,7 +163,7 @@ export default function OrderPage() {
 
   if (apiError && products.length === 0) {
     return (
-      <CustomerLayout hasValidSession={true} cartCount={cartCount}>
+      <CustomerLayout hasValidSession={true} activeTable={resolvedTable} cartCount={cartCount}>
         <div className="container" style={{ padding: '3rem 1rem' }}>
           <div className="empty-state">
             <div className="empty-state__icon"><AlertTriangle size={26} /></div>
@@ -145,23 +180,42 @@ export default function OrderPage() {
 
   const hasFilters =
     searchQuery.trim() !== '' || selectedCategory !== 'ALL' || availabilityFilter !== 'all';
+  const brandName = formatBrandDisplayName(settings?.restaurantName);
+  const tableBadgeText = formatTableNoBadge(resolvedTable);
 
   return (
-    <CustomerLayout hasValidSession={true} cartCount={cartCount}>
-      <div className="container" style={{ paddingTop: '1.2rem', paddingBottom: '6.5rem' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+    <CustomerLayout hasValidSession={true} activeTable={resolvedTable} cartCount={cartCount}>
+      <div className="container" style={{ paddingTop: '1.15rem', paddingBottom: '6.5rem' }}>
+        <div className="dining-table-banner">
+          <div className="dining-table-banner__left">
+            <span className="dining-table-banner__chip">{tableBadgeText}</span>
+            <div>
+              <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '0.98rem', color: '#FFFFFF' }}>
+                Dine-In Table Service Active
+              </div>
+              <div className="dining-table-banner__meta">
+                {brandName} • {settings?.openingHours || BRAND.defaultHours}
+              </div>
+            </div>
+          </div>
+          <span className="badge badge-silver">
+            <Utensils size={12} /> Fresh Kitchen Sync
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.9rem' }}>
           <div>
-            <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.75rem', color: 'var(--color-burgundy-dark)' }}>
+            <h1 style={{ margin: 0, fontFamily: 'var(--font-heading)', fontSize: '1.65rem', color: 'var(--brand-navy)' }}>
               Dine-In Menu
             </h1>
-            <p style={{ margin: '0.15rem 0 0', color: 'var(--color-muted)', fontSize: '0.88rem' }}>
-              {settings?.restaurantName || 'ALTAF FOOD COURT'} • {settings?.openingHours || 'Open Daily'}
+            <p style={{ margin: '0.15rem 0 0', color: 'var(--text-secondary)', fontSize: '0.86rem' }}>
+              Tap any dish image to inspect details or customize spice level before adding to cart.
             </p>
           </div>
         </div>
 
         {apiError ? (
-          <div className="card" style={{ padding: '0.9rem 1rem', marginBottom: '1rem', background: '#fee2e2', color: '#b91c1c', fontWeight: 600 }}>
+          <div className="card" style={{ padding: '0.9rem 1rem', marginBottom: '1rem', background: 'var(--status-unavailable-bg)', borderColor: 'var(--status-unavailable-border)', color: 'var(--status-unavailable-text)', fontWeight: 600 }}>
             {apiError}
           </div>
         ) : null}
@@ -173,12 +227,12 @@ export default function OrderPage() {
               <input
                 type="search"
                 className="input-field search-input-wrap__input"
-                placeholder="Search Biryani, Fried Rice, Noodles, Lime Juice..."
+                placeholder="Search Biryani, Fried Rice, Noodles, Beverages..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
               {searchQuery ? (
-                <button type="button" className="search-input-wrap__clear" onClick={() => setSearchQuery('')}>
+                <button type="button" className="search-input-wrap__clear" onClick={() => setSearchQuery('')} aria-label="Clear search">
                   <X size={16} />
                 </button>
               ) : null}
@@ -204,7 +258,7 @@ export default function OrderPage() {
               className={`filter-pill ${selectedCategory === 'ALL' ? 'filter-pill--active' : ''}`}
               onClick={() => setSelectedCategory('ALL')}
             >
-              All
+              All Categories
             </button>
             {categories.map((cat) => (
               <button
@@ -242,7 +296,7 @@ export default function OrderPage() {
                 Unavailable
               </button>
             </div>
-            <span style={{ fontSize: '0.84rem', color: 'var(--color-muted)', fontWeight: 600 }}>
+            <span style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
               Showing {filteredProducts.length} dish(es)
             </span>
           </div>
@@ -273,6 +327,7 @@ export default function OrderPage() {
                   key={product._id}
                   product={product}
                   quantityInCart={entry ? entry.quantity : 0}
+                  onInspect={openDishCustomization}
                   onAdd={() => addToCart(resolvedTable, product)}
                   onIncrement={() => updateCartQuantity(resolvedTable, product._id, 1)}
                   onDecrement={() => updateCartQuantity(resolvedTable, product._id, -1)}
@@ -282,6 +337,97 @@ export default function OrderPage() {
           </div>
         )}
       </div>
+
+      {inspectedProduct ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="customize-dish-title"
+          onClick={() => setInspectedProduct(null)}
+        >
+          <div className="modal-card modal-card--sm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="modal-title-row">
+                <BrandLogo size="xs" showWordmark={false} />
+                <h3 id="customize-dish-title" className="modal-title">
+                  {inspectedProduct.productName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setInspectedProduct(null)}
+                aria-label="Close customization"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <div style={{ borderRadius: 'var(--radius-md)', overflow: 'hidden', aspectRatio: '16 / 10', background: 'var(--brand-silver-soft)' }}>
+                <img
+                  src={resolveImageUrl(inspectedProduct.imageUrl, API_BASE_URL)}
+                  alt={inspectedProduct.productName}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className={`diet-dot ${inspectedProduct.isVeg ? 'diet-dot--veg' : 'diet-dot--nonveg'}`} />
+                  <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(inspectedProduct.price)}</strong>
+                </div>
+                <AvailabilityBadge availability={inspectedProduct.availability} />
+              </div>
+              <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                {inspectedProduct.description}
+              </p>
+
+              {inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE ? (
+                <>
+                  <div>
+                    <div className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <SlidersHorizontal size={14} /> Spice Level Preference
+                    </div>
+                    <div className="availability-pills">
+                      {SPICE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          className={`filter-pill ${spiceChoice === opt ? 'filter-pill--active' : ''}`}
+                          onClick={() => setSpiceChoice(opt)}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="dish-custom-note" className="form-label">Special Request (Optional)</label>
+                    <input
+                      id="dish-custom-note"
+                      type="text"
+                      className="input-field"
+                      value={customNote}
+                      onChange={(e) => setCustomNote(e.target.value)}
+                      placeholder="e.g. Less oil, no onions..."
+                    />
+                  </div>
+                </>
+              ) : null}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-outline" onClick={() => setInspectedProduct(null)}>
+                Close
+              </button>
+              {inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE ? (
+                <button type="button" className="btn btn-primary" onClick={handleSaveDishCustomization}>
+                  Save &amp; Add to Cart
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <StickyMiniCart itemCount={cartCount} totalAmount={cartTotal} to="/cart" />
     </CustomerLayout>

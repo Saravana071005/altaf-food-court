@@ -36,8 +36,11 @@ export const env = {
   mongodbUri: (process.env.MONGODB_URI || '').trim(),
   jwtSecret: (process.env.JWT_SECRET || 'dev-only-change-jwt-secret-in-production').trim(),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  adminDefaultId: (process.env.ADMIN_DEFAULT_ID || 'ALTAF-ADMIN').trim(),
-  adminDefaultPassword: process.env.ADMIN_DEFAULT_PASSWORD || 'Altaf@2026',
+  // Official Admin & Chef env credentials (preserving legacy *_DEFAULT_* aliases if set)
+  adminUsername: (process.env.ADMIN_USERNAME || process.env.ADMIN_DEFAULT_ID || '').trim(),
+  adminPassword: (process.env.ADMIN_PASSWORD || process.env.ADMIN_DEFAULT_PASSWORD || '').trim(),
+  chefUsername: (process.env.CHEF_USERNAME || process.env.CHEF_DEFAULT_ID || '').trim(),
+  chefPassword: (process.env.CHEF_PASSWORD || process.env.CHEF_DEFAULT_PASSWORD || '').trim(),
   cloudinary: {
     cloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
     apiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),

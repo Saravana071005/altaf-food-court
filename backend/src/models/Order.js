@@ -48,11 +48,19 @@ const orderSchema = new mongoose.Schema(
       unique: true,
       trim: true,
     },
+    orderType: {
+      type: String,
+      enum: ['DINE_IN', 'TAKEAWAY'],
+      default: 'DINE_IN',
+    },
     tableNumber: {
       type: Number,
-      required: true,
+      required: function () {
+        return this.orderType === 'DINE_IN';
+      },
       min: 1,
       max: 6,
+      default: null,
     },
     items: {
       type: [orderItemSnapshotSchema],
@@ -79,7 +87,7 @@ const orderSchema = new mongoose.Schema(
     orderStatus: {
       type: String,
       enum: ORDER_STATUS_LIST,
-      default: ORDER_STATUS.PENDING,
+      default: ORDER_STATUS.NEW,
     },
     customerNote: {
       type: String,
@@ -90,6 +98,32 @@ const orderSchema = new mongoose.Schema(
     paidAt: {
       type: Date,
       default: null,
+    },
+    acceptedAt: {
+      type: Date,
+      default: null,
+    },
+    preparingAt: {
+      type: Date,
+      default: null,
+    },
+    readyAt: {
+      type: Date,
+      default: null,
+    },
+    completedAt: {
+      type: Date,
+      default: null,
+    },
+    rejectedAt: {
+      type: Date,
+      default: null,
+    },
+    rejectedReason: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 200,
     },
     cancellationTokenHash: {
       type: String,

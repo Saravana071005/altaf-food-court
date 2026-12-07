@@ -6,6 +6,7 @@ import { apiRequest, createRealtimeSocket } from '../api/client';
 const OrderingContext = createContext(null);
 
 const SESSION_CART_KEY = 'altaf_ordering_session_cart_v3';
+const SESSION_PREFS_KEY = 'altaf_ordering_session_prefs_v1';
 const SESSION_LOCKED_TABLE_KEY = 'altaf_ordering_locked_table_v3';
 const SESSION_LAST_ORDERED_TABLE_KEY = 'altaf_ordering_last_table_v3';
 const SESSION_LAST_ORDER_CODE_KEY = 'altaf_ordering_last_code_v3';
@@ -66,6 +67,7 @@ export function OrderingProvider({ children }) {
   const [apiError, setApiError] = useState('');
 
   const [cartsByTable, setCartsByTable] = useState(() => readSession(SESSION_CART_KEY, {}));
+  const [itemPrefsByTable, setItemPrefsByTable] = useState(() => readSession(SESSION_PREFS_KEY, {}));
   const [activeTable, setActiveTable] = useState(() => {
     const locked = readSession(SESSION_LOCKED_TABLE_KEY, null);
     return isValidTableNumber(locked) ? Number(locked) : null;
@@ -90,6 +92,10 @@ export function OrderingProvider({ children }) {
   useEffect(() => {
     writeSession(SESSION_CART_KEY, cartsByTable);
   }, [cartsByTable]);
+
+  useEffect(() => {
+    writeSession(SESSION_PREFS_KEY, itemPrefsByTable);
+  }, [itemPrefsByTable]);
 
   useEffect(() => {
     writeSession(SESSION_LAST_ORDER_CODE_KEY, lastOrderCode);
@@ -248,10 +254,61 @@ export function OrderingProvider({ children }) {
     [showToast]
   );
 
+  const getItemPreference = useCallback(
+    (tableNumber, productMongoId) => {
+      const key = String(tableNumber || '');
+      return itemPrefsByTable[key]?.[productMongoId] || null;
+    },
+    [itemPrefsByTable]
+  );
+
+  const setItemPreference = useCallback((tableNumber, productMongoId, productName, preference) => {
+    if (!isValidTableNumber(tableNumber) || !productMongoId) return;
+    const key = String(tableNumber);
+    const cleanSpice = String(preference?.spiceLevel || '').trim();
+    const cleanNote = String(preference?.note || '').trim();
+    setItemPrefsByTable((prev) => {
+      const tableMap = { ...(prev[key] || {}) };
+      if (!cleanSpice && !cleanNote) {
+        delete tableMap[productMongoId];
+      } else {
+        tableMap[productMongoId] = {
+          productName,
+          spiceLevel: cleanSpice,
+          note: cleanNote,
+        };
+      }
+      return { ...prev, [key]: tableMap };
+    });
+  }, []);
+
+  const getCompiledTableNote = useCallback(
+    (tableNumber) => {
+      const key = String(tableNumber || '');
+      const cart = getCartForTable(tableNumber);
+      const tablePrefs = itemPrefsByTable[key] || {};
+      return cart
+        .map((item) => {
+          const pref = tablePrefs[item.productMongoId];
+          if (!pref) return '';
+          const parts = [pref.spiceLevel, pref.note].filter(Boolean);
+          return parts.length ? `${item.productName}: ${parts.join(' • ')}` : '';
+        })
+        .filter(Boolean)
+        .join(' | ');
+    },
+    [getCartForTable, itemPrefsByTable]
+  );
+
   const clearCart = useCallback((tableNumber) => {
     if (!tableNumber) return;
     const key = String(tableNumber);
     setCartsByTable((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setItemPrefsByTable((prev) => {
       const next = { ...prev };
       delete next[key];
       return next;
@@ -341,6 +398,9 @@ export function OrderingProvider({ children }) {
       addToCart,
       updateCartQuantity,
       removeFromCart,
+      getItemPreference,
+      setItemPreference,
+      getCompiledTableNote,
       placeOrder,
       getCancellationToken,
       cancelCustomerOrder,
@@ -362,6 +422,9 @@ export function OrderingProvider({ children }) {
       addToCart,
       updateCartQuantity,
       removeFromCart,
+      getItemPreference,
+      setItemPreference,
+      getCompiledTableNote,
       placeOrder,
       getCancellationToken,
       cancelCustomerOrder,

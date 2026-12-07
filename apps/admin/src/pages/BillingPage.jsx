@@ -36,7 +36,9 @@ export default function BillingPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return normalizedOrders.filter((o) => {
-      if (o.orderStatus === ORDER_STATUS.CANCELLED && tab === 'pending') return false;
+      const isCancelledOrRejected =
+        o.orderStatus === ORDER_STATUS.CANCELLED || o.orderStatus === ORDER_STATUS.REJECTED;
+      if (isCancelledOrRejected && tab === 'pending') return false;
       const matchTab =
         tab === 'all' ||
         (tab === 'pending' && o.paymentStatus === PAYMENT_STATUS.PENDING) ||
@@ -44,7 +46,7 @@ export default function BillingPage() {
       const matchQ =
         !q ||
         o.orderCode.toLowerCase().includes(q) ||
-        formatTableLabel(o.tableNumber).toLowerCase().includes(q);
+        formatTableLabel(o.tableNumber, o.orderType).toLowerCase().includes(q);
       return matchTab && matchQ;
     });
   }, [normalizedOrders, tab, search]);
@@ -54,6 +56,7 @@ export default function BillingPage() {
       (o) =>
         o.paymentStatus === PAYMENT_STATUS.PENDING &&
         o.orderStatus !== ORDER_STATUS.CANCELLED &&
+        o.orderStatus !== ORDER_STATUS.REJECTED &&
         o.paymentMethod === PAYMENT_METHODS.CASH
     )
     .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
@@ -63,6 +66,7 @@ export default function BillingPage() {
       (o) =>
         o.paymentStatus === PAYMENT_STATUS.PENDING &&
         o.orderStatus !== ORDER_STATUS.CANCELLED &&
+        o.orderStatus !== ORDER_STATUS.REJECTED &&
         o.paymentMethod === PAYMENT_METHODS.UPI
     )
     .reduce((s, o) => s + Number(o.totalAmount || 0), 0);
@@ -148,7 +152,9 @@ export default function BillingPage() {
                       <td><OrderStatusBadge status={ord.orderStatus} paymentStatus={ord.paymentStatus} /></td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
-                          {ord.paymentStatus === PAYMENT_STATUS.PENDING && ord.orderStatus !== ORDER_STATUS.CANCELLED ? (
+                          {ord.paymentStatus === PAYMENT_STATUS.PENDING &&
+                          ord.orderStatus !== ORDER_STATUS.CANCELLED &&
+                          ord.orderStatus !== ORDER_STATUS.REJECTED ? (
                             <button
                               type="button"
                               className="btn btn-success btn-sm"
@@ -186,7 +192,7 @@ export default function BillingPage() {
                 <div style={{ fontSize: '0.78rem', color: 'var(--color-muted)' }}>Tel: {settings?.phone}</div>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}><span>Order:</span><strong>{billOrder.orderCode}</strong></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}><span>Table:</span><strong>{formatTableLabel(billOrder.tableNumber)}</strong></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}><span>Table:</span><strong>{formatTableLabel(billOrder.tableNumber, billOrder.orderType)}</strong></div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 10 }}><span>Date:</span><span>{formatOrderDateTime(billOrder.createdAt)}</span></div>
               <div style={{ borderTop: '1px dashed #ccc', borderBottom: '1px dashed #ccc', padding: '0.6rem 0', marginBottom: '0.75rem' }}>
                 {billOrder.items.map((item, idx) => (

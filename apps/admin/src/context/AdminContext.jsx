@@ -7,7 +7,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { normalizeOrderStatus, ORDER_STATUS } from '../../../../shared/constants/orderStatus.js';
+import {
+  CHEF_VISIBLE_STATUSES,
+  normalizeOrderStatus,
+  ORDER_STATUS,
+} from '../../../../shared/constants/orderStatus.js';
 import {
   apiRequest,
   createRealtimeSocket,
@@ -18,16 +22,28 @@ import {
 const AdminContext = createContext(null);
 
 const STATUS_PROGRESSION_RANK = {
-  [ORDER_STATUS.PENDING]: 1,
-  [ORDER_STATUS.ACCEPTED]: 2,
-  [ORDER_STATUS.SERVED]: 3,
-  [ORDER_STATUS.CANCELLED]: 4,
+  [ORDER_STATUS.NEW]: 1,
+  [ORDER_STATUS.PENDING]: 2,
+  [ORDER_STATUS.ACCEPTED]: 3,
+  [ORDER_STATUS.PREPARING]: 4,
+  [ORDER_STATUS.READY]: 5,
+  [ORDER_STATUS.SERVED]: 6,
+  [ORDER_STATUS.COMPLETED]: 6,
+  [ORDER_STATUS.REJECTED]: 7,
+  [ORDER_STATUS.CANCELLED]: 7,
 };
+
+function normalizeUserRole(role) {
+  if (role === 'OWNER' || role === 'ADMIN') return 'ADMIN';
+  if (role === 'CHEF') return 'CHEF';
+  return role || '';
+}
 
 function normalizeIncomingOrder(order) {
   if (!order) return order;
   return {
     ...order,
+    orderType: order.orderType || 'DINE_IN',
     orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
   };
 }
@@ -81,6 +97,7 @@ export function AdminProvider({ children }) {
   const [tables, setTables] = useState([]);
   const [settings, setSettings] = useState(null);
   const [health, setHealth] = useState(null);
+  const [chefAccounts, setChefAccounts] = useState([]);
   const [toasts, setToasts] = useState([]);
   const ordersPollInFlightRef = useRef(false);
   const orderMutationEpochRef = useRef(0);
@@ -107,10 +124,25 @@ export function AdminProvider({ children }) {
   }, []);
 
   const refreshAllData = useCallback(async () => {
-    if (!getAuthToken()) return;
+    if (!getAuthToken() || !user) return;
+    const role = normalizeUserRole(user.role);
     setLoadingData(true);
     setApiError('');
+
     try {
+      if (role === 'CHEF') {
+        const [kitchenOrds, hlth] = await Promise.all([
+          apiRequest('/api/orders/kitchen'),
+          apiRequest('/api/health'),
+        ]);
+        const normalized = kitchenOrds
+          .map(normalizeIncomingOrder)
+          .filter((o) => CHEF_VISIBLE_STATUSES.includes(o.orderStatus));
+        setOrders(normalized);
+        setHealth(hlth);
+        return;
+      }
+
       const [prods, cats, ords, tbls, sett, hlth] = await Promise.all([
         apiRequest('/api/products?includeHidden=true'),
         apiRequest('/api/categories'),
@@ -130,9 +162,8 @@ export function AdminProvider({ children }) {
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [user]);
 
-  // Verify existing JWT token on load
   useEffect(() => {
     let active = true;
     const token = getAuthToken();
@@ -146,7 +177,8 @@ export function AdminProvider({ children }) {
     apiRequest('/api/auth/me')
       .then((data) => {
         if (!active) return;
-        setUser(data.user);
+        const u = data.user ? { ...data.user, role: normalizeUserRole(data.user.role) } : null;
+        setUser(u);
       })
       .catch(() => {
         if (!active) return;
@@ -162,13 +194,70 @@ export function AdminProvider({ children }) {
     };
   }, [fetchHealth]);
 
-  // Fetch data + subscribe to Socket.IO + 4s HTTP polling fallback once authenticated
+  // Role-isolated Socket.IO subscriptions + 4s HTTP polling fallback
   useEffect(() => {
     if (!user) return undefined;
+    const role = normalizeUserRole(user.role);
     let mounted = true;
     refreshAllData();
 
     const socket = createRealtimeSocket();
+
+    if (role === 'CHEF') {
+      const pollKitchen = async () => {
+        if (ordersPollInFlightRef.current) return;
+        ordersPollInFlightRef.current = true;
+        try {
+          const kitchenOrds = await apiRequest('/api/orders/kitchen');
+          if (!mounted) return;
+          setOrders(
+            kitchenOrds
+              .map(normalizeIncomingOrder)
+              .filter((o) => CHEF_VISIBLE_STATUSES.includes(o.orderStatus))
+          );
+        } catch {
+          // retain current kitchen queue cleanly on transient poll error
+        } finally {
+          ordersPollInFlightRef.current = false;
+        }
+      };
+
+      const handleKitchenOrderUpdated = (payload) => {
+        const inc = normalizeIncomingOrder(payload?.order);
+        if (!inc || !mounted) return;
+        if (!CHEF_VISIBLE_STATUSES.includes(inc.orderStatus)) {
+          setOrders((prev) => prev.filter((o) => o._id !== inc._id));
+          return;
+        }
+        setOrders((prev) => {
+          const isNewForChef = !prev.some((o) => o._id === inc._id);
+          if (isNewForChef) {
+            showToast(`New accepted order ${inc.orderCode} ready to cook!`, 'info');
+          }
+          return upsertSingleOrder(prev, inc);
+        });
+      };
+
+      const handleKitchenOrderRemoved = (payload) => {
+        if (!payload?.orderId || !mounted) return;
+        setOrders((prev) => prev.filter((o) => o._id !== payload.orderId));
+      };
+
+      socket.on('kitchen:order:updated', handleKitchenOrderUpdated);
+      socket.on('kitchen:order:removed', handleKitchenOrderRemoved);
+
+      const kitchenTimer = window.setInterval(pollKitchen, 4000);
+
+      return () => {
+        mounted = false;
+        socket.off('kitchen:order:updated', handleKitchenOrderUpdated);
+        socket.off('kitchen:order:removed', handleKitchenOrderRemoved);
+        socket.disconnect();
+        window.clearInterval(kitchenTimer);
+      };
+    }
+
+    // ADMIN role listeners & polling
     const reloadProducts = () =>
       apiRequest('/api/products?includeHidden=true')
         .then((data) => {
@@ -197,7 +286,6 @@ export function AdminProvider({ children }) {
           apiRequest('/api/tables'),
         ]);
         if (!mounted) return;
-        // Freshness merge prevents an older poll response from overwriting newer mutations/events
         setOrders((prev) =>
           startEpoch === orderMutationEpochRef.current
             ? mergeOrdersSnapshot(prev, ords)
@@ -205,7 +293,7 @@ export function AdminProvider({ children }) {
         );
         setTables(tbls);
       } catch {
-        // retain current state cleanly if a poll fails transiently
+        // retain current state cleanly
       } finally {
         ordersPollInFlightRef.current = false;
       }
@@ -218,7 +306,7 @@ export function AdminProvider({ children }) {
       } else {
         reloadOrdersAndTables();
       }
-      showToast('New dine-in order received from customer QR!', 'info');
+      showToast('New customer order received!', 'info');
     };
 
     const handleOrderUpdated = (payload) => {
@@ -244,7 +332,6 @@ export function AdminProvider({ children }) {
     socket.on('table:updated', reloadTables);
     socket.on('settings:updated', handleSettingsUpdated);
 
-    // Reliable HTTP polling fallback every 4 seconds (for serverless deployments without persistent Socket.IO)
     let tickCount = 0;
     const pollTimer = window.setInterval(() => {
       tickCount += 1;
@@ -267,14 +354,30 @@ export function AdminProvider({ children }) {
     };
   }, [user, refreshAllData, showToast]);
 
-  const login = useCallback(async (adminId, password) => {
+  const login = useCallback(async (adminId, password, expectedRole) => {
     const data = await apiRequest('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ adminId, password }),
+      body: JSON.stringify({ adminId, password, ...(expectedRole ? { expectedRole } : {}) }),
     });
+    const normalized = data.user
+      ? { ...data.user, role: normalizeUserRole(data.user.role) }
+      : null;
     setAuthToken(data.token);
-    setUser(data.user);
-    return data.user;
+    setUser(normalized);
+    return normalized;
+  }, []);
+
+  const setupInitialAccounts = useCallback(async (payload) => {
+    const data = await apiRequest('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const normalized = data.user
+      ? { ...data.user, role: normalizeUserRole(data.user.role) }
+      : null;
+    setAuthToken(data.token);
+    setUser(normalized);
+    return normalized;
   }, []);
 
   const logout = useCallback(async () => {
@@ -286,10 +389,13 @@ export function AdminProvider({ children }) {
     setAuthToken('');
     setUser(null);
     setProducts([]);
+    setCategories([]);
     setOrders([]);
+    setTables([]);
+    setChefAccounts([]);
   }, []);
 
-  // Product & Menu Master Control CRUD
+  // Product & Menu Master Control CRUD (Admin only)
   const createProduct = useCallback(
     async (formData) => {
       const created = await apiRequest('/api/products', {
@@ -339,7 +445,7 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
-  // Category CRUD
+  // Category CRUD (Admin only)
   const createCategory = useCallback(
     async (name) => {
       const created = await apiRequest('/api/categories', {
@@ -378,18 +484,34 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
-  // Order, Kitchen & Billing
+  // Admin Order Status & Billing
   const updateOrderStatus = useCallback(
-    async (id, orderStatus) => {
+    async (id, orderStatus, reason = '') => {
       const updated = await apiRequest(`/api/orders/${id}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ orderStatus }),
+        body: JSON.stringify({ orderStatus, ...(reason ? { reason } : {}) }),
       });
       orderMutationEpochRef.current += 1;
       const normalized = normalizeIncomingOrder(updated);
       setOrders((prev) => upsertSingleOrder(prev, normalized));
       apiRequest('/api/tables').then(setTables).catch(() => {});
       showToast(`Order ${normalized.orderCode} updated to ${normalized.orderStatus}.`, 'success');
+      return normalized;
+    },
+    [showToast]
+  );
+
+  // Chef & Admin Kitchen Status Transition (ACCEPTED -> PREPARING -> READY)
+  const updateKitchenOrderStatus = useCallback(
+    async (id, orderStatus) => {
+      const updated = await apiRequest(`/api/orders/${id}/kitchen-status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ orderStatus }),
+      });
+      orderMutationEpochRef.current += 1;
+      const normalized = normalizeIncomingOrder(updated);
+      setOrders((prev) => upsertSingleOrder(prev, normalized));
+      showToast(`Kitchen updated ${normalized.orderCode} to ${normalized.orderStatus}.`, 'success');
       return normalized;
     },
     [showToast]
@@ -404,7 +526,10 @@ export function AdminProvider({ children }) {
       const normalized = normalizeIncomingOrder(updated);
       setOrders((prev) => upsertSingleOrder(prev, normalized));
       apiRequest('/api/tables').then(setTables).catch(() => {});
-      showToast(`Payment confirmed for ${normalized.orderCode} — now ACCEPTED.`, 'success');
+      showToast(
+        `Payment confirmed for ${normalized.orderCode} (${normalized.orderStatus}).`,
+        'success'
+      );
       return normalized;
     },
     [showToast]
@@ -436,9 +561,64 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
+  // Admin-only Staff & Chef Access CRUD
+  const loadChefAccounts = useCallback(async () => {
+    const list = await apiRequest('/api/auth/chefs');
+    setChefAccounts(list);
+    return list;
+  }, []);
+
+  const createChefAccount = useCallback(
+    async (payload) => {
+      const created = await apiRequest('/api/auth/chefs', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setChefAccounts((prev) => [created, ...prev]);
+      showToast(`Chef access "${created.adminId}" created.`, 'success');
+      return created;
+    },
+    [showToast]
+  );
+
+  const updateChefAccount = useCallback(
+    async (id, payload) => {
+      const updated = await apiRequest(`/api/auth/chefs/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      setChefAccounts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      showToast(`Chef access "${updated.adminId}" updated.`, 'success');
+      return updated;
+    },
+    [showToast]
+  );
+
+  const deleteChefAccount = useCallback(
+    async (id) => {
+      await apiRequest(`/api/auth/chefs/${id}`, { method: 'DELETE' });
+      setChefAccounts((prev) => prev.filter((c) => c.id !== id));
+      showToast('Chef account removed.', 'info');
+    },
+    [showToast]
+  );
+
+  const changeOwnPassword = useCallback(
+    async (currentPassword, newPassword) => {
+      await apiRequest('/api/auth/password', {
+        method: 'PATCH',
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      showToast('Password updated securely.', 'success');
+    },
+    [showToast]
+  );
+
   const value = useMemo(
     () => ({
       user,
+      isAdmin: normalizeUserRole(user?.role) === 'ADMIN',
+      isChef: normalizeUserRole(user?.role) === 'CHEF',
       authChecking,
       loadingData,
       apiError,
@@ -448,10 +628,12 @@ export function AdminProvider({ children }) {
       tables,
       settings,
       health,
+      chefAccounts,
       toasts,
       dismissToast,
       showToast,
       login,
+      setupInitialAccounts,
       logout,
       refreshAllData,
       fetchHealth,
@@ -463,9 +645,15 @@ export function AdminProvider({ children }) {
       renameCategory,
       deleteCategory,
       updateOrderStatus,
+      updateKitchenOrderStatus,
       markOrderPaid,
       setTableOccupancy,
       saveSettings,
+      loadChefAccounts,
+      createChefAccount,
+      updateChefAccount,
+      deleteChefAccount,
+      changeOwnPassword,
     }),
     [
       user,
@@ -478,10 +666,12 @@ export function AdminProvider({ children }) {
       tables,
       settings,
       health,
+      chefAccounts,
       toasts,
       dismissToast,
       showToast,
       login,
+      setupInitialAccounts,
       logout,
       refreshAllData,
       fetchHealth,
@@ -493,9 +683,15 @@ export function AdminProvider({ children }) {
       renameCategory,
       deleteCategory,
       updateOrderStatus,
+      updateKitchenOrderStatus,
       markOrderPaid,
       setTableOccupancy,
       saveSettings,
+      loadChefAccounts,
+      createChefAccount,
+      updateChefAccount,
+      deleteChefAccount,
+      changeOwnPassword,
     ]
   );
 

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ChevronDown } from 'lucide-react';
+import { ArrowDown, ChevronDown } from 'lucide-react';
 import { BRAND } from '../../../../shared/constants/brand.js';
 import { FRAME_COUNT, SEQUENCE_CONFIG } from '../data/foodProduct';
+import BrandLogo from './BrandLogo';
 import FoodCanvasSequence from './FoodCanvasSequence';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -130,6 +131,27 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
     };
   }, [canvasFailed, onProgressChange]);
 
+  const brandOverlay = (
+    <aside className="hero-glass-panel" aria-label="Brand identity">
+      <div className="hero-glass-panel__accent" aria-hidden="true" />
+      <div className="hero-glass-panel__brand-row">
+        <BrandLogo size="sm" showWordmark={false} />
+        <h1 className="hero-glass-panel__title">
+          <span className="hero-glass-panel__navy">{BRAND.shortTop}</span>
+          <span className="hero-glass-panel__sub">{BRAND.shortBottom}</span>
+        </h1>
+      </div>
+      <p className="hero-glass-panel__desc">
+        {restaurant?.tagline || BRAND.tagline}
+      </p>
+      <div className="hero-glass-panel__cta">
+        <a href="#availability-section" className="btn btn-primary btn-sm">
+          Explore Live Menu <ArrowDown size={14} />
+        </a>
+      </div>
+    </aside>
+  );
+
   if (canvasFailed) {
     return (
       <section
@@ -141,19 +163,10 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
         <div className="hero-ambient-lighting" aria-hidden="true" />
         <img
           src={SEQUENCE_CONFIG.fallbackImage}
-          alt="ALTAF FOOD COURT Signature Chicken Dish"
+          alt="ALTHAF FOOD COURT Signature Chicken Fried Rice"
           className="hero-fallback-full-img"
         />
-        <aside className="hero-glass-panel" aria-label="Brand showcase">
-          <div className="hero-glass-panel__accent" aria-hidden="true" />
-          <h1 className="hero-glass-panel__title">
-            <span className="hero-glass-panel__gold">ALTAF</span>
-            <span className="hero-glass-panel__sub">FOOD COURT</span>
-          </h1>
-          <p className="hero-glass-panel__desc">
-            {restaurant?.tagline || BRAND.tagline}
-          </p>
-        </aside>
+        {brandOverlay}
       </section>
     );
   }
@@ -166,7 +179,7 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
       data-progress="0.000"
       data-frame="001"
       data-total-frames={String(FRAME_COUNT)}
-      aria-label="ALTAF FOOD COURT Scroll-Driven Food Transformation Hero"
+      aria-label="ALTHAF FOOD COURT Scroll-Driven Food Transformation Hero"
     >
       <div className="food-sticky-stage">
         <div className="hero-ambient-lighting" aria-hidden="true" />
@@ -180,29 +193,18 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
           onError={handleError}
         />
 
-        {/* Glassmorphism Brand Panel positioned strictly clear of central pan and food */}
-        <aside className="hero-glass-panel" aria-label="Brand identity">
-          <div className="hero-glass-panel__accent" aria-hidden="true" />
-          <h1 className="hero-glass-panel__title">
-            <span className="hero-glass-panel__gold">ALTAF</span>
-            <span className="hero-glass-panel__sub">FOOD COURT</span>
-          </h1>
-          <p className="hero-glass-panel__desc">
-            {restaurant?.tagline || BRAND.tagline}
-          </p>
-        </aside>
+        {brandOverlay}
 
-        {/* Loading indicator until essential frames are decoded and ready */}
         {!essentialsReady ? (
           <div className="hero-preload-overlay" role="status" aria-live="polite">
+            <BrandLogo size="lg" variant="light" showWordmark={false} />
             <div className="hero-loader-ring" aria-hidden="true" />
             <p className="hero-loader-text">
-              Loading Culinary Experience ({preloadPercent}%)
+              Loading {BRAND.name} ({preloadPercent}%)
             </p>
           </div>
         ) : null}
 
-        {/* Minimal scroll hint & compact frame track along lower edge */}
         <div className="hero-bottom-hud">
           <div ref={scrollCueRef} className="hero-scroll-cue" aria-hidden="true">
             <span>Scroll to Explore</span>

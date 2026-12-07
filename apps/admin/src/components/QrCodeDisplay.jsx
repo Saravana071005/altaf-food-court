@@ -6,7 +6,7 @@ export async function generateQrDataUrl(text, width = 360) {
   return QRCode.toDataURL(text, {
     width,
     margin: 2,
-    color: { dark: '#4D0C17', light: '#FFFFFF' },
+    color: { dark: '#172947', light: '#FFFFFF' },
     errorCorrectionLevel: 'M',
   });
 }
@@ -14,7 +14,7 @@ export async function generateQrDataUrl(text, width = 360) {
 export async function downloadBrandedTableQrPng({
   tableNumber,
   targetUrl,
-  restaurantName = 'ALTAF FOOD COURT',
+  restaurantName = 'ALTHAF FOOD COURT',
 }) {
   if (!isValidHttpUrl(targetUrl)) {
     throw new Error('Cannot generate Table QR PNG: Ordering Website URL is missing or invalid.');
@@ -36,43 +36,43 @@ export async function downloadBrandedTableQrPng({
   canvas.height = 820;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#FAF6F0';
+  ctx.fillStyle = '#F5F7FA';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#C69749';
+  ctx.strokeStyle = '#C7D2E2';
   ctx.lineWidth = 8;
   ctx.strokeRect(20, 20, canvas.width - 40, canvas.height - 40);
 
-  ctx.fillStyle = '#6E1423';
+  ctx.fillStyle = '#172947';
   ctx.fillRect(24, 24, canvas.width - 48, 136);
-  ctx.fillStyle = '#F5EBD9';
+  ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
-  ctx.font = 'bold 34px Georgia, serif';
+  ctx.font = 'bold 34px Montserrat, sans-serif';
   ctx.fillText(restaurantName, canvas.width / 2, 86);
-  ctx.fillStyle = '#D4AF37';
-  ctx.font = 'bold 16px sans-serif';
+  ctx.fillStyle = '#C7D2E2';
+  ctx.font = 'bold 16px Poppins, sans-serif';
   ctx.fillText('SCAN FOR DINE-IN MENU & ORDERING', canvas.width / 2, 128);
 
   const formattedTable = `TABLE ${String(tableNumber).padStart(2, '0')}`;
-  ctx.fillStyle = '#231F20';
-  ctx.font = 'bold 42px Georgia, serif';
+  ctx.fillStyle = '#172947';
+  ctx.font = 'bold 42px Montserrat, sans-serif';
   ctx.fillText(formattedTable, canvas.width / 2, 224);
-  ctx.fillStyle = '#6F6669';
-  ctx.font = '600 18px sans-serif';
+  ctx.fillStyle = '#64748B';
+  ctx.font = '600 18px Inter, sans-serif';
   ctx.fillText('Seating Capacity: 4 Members • Dine-In Only', canvas.width / 2, 258);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(100, 286, 440, 440);
-  ctx.strokeStyle = 'rgba(110, 20, 35, 0.25)';
+  ctx.strokeStyle = '#DCE3EC';
   ctx.lineWidth = 2;
   ctx.strokeRect(100, 286, 440, 440);
   ctx.drawImage(img, 120, 306, 400, 400);
 
-  ctx.fillStyle = '#6E1423';
-  ctx.font = '600 15px sans-serif';
+  ctx.fillStyle = '#172947';
+  ctx.font = '600 15px Inter, sans-serif';
   ctx.fillText(targetUrl, canvas.width / 2, 768, canvas.width - 64);
 
   const link = document.createElement('a');
-  link.download = `altaf-food-court-table-${String(tableNumber).padStart(2, '0')}-qr.png`;
+  link.download = `althaf-food-court-table-${String(tableNumber).padStart(2, '0')}-qr.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }
@@ -109,15 +109,15 @@ export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code' }) {
         style={{
           width: size,
           height: size,
-          background: invalidOrBlocked ? '#fdecec' : '#f5ebd9',
+          background: invalidOrBlocked ? '#FEF2F2' : '#EEF2F8',
           borderRadius: 10,
-          border: invalidOrBlocked ? '1px dashed #b91c1c' : undefined,
+          border: invalidOrBlocked ? '1px dashed #991B1B' : '1px solid #C7D2E2',
           padding: 8,
           textAlign: 'center',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: invalidOrBlocked ? '#991b1b' : '#6e1423',
+          color: invalidOrBlocked ? '#991B1B' : '#172947',
           fontSize: '0.76rem',
           fontWeight: 600,
         }}
@@ -137,9 +137,9 @@ export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code' }) {
         width: size,
         height: size,
         borderRadius: 10,
-        background: '#fff',
+        background: '#FFFFFF',
         padding: 6,
-        border: '1px solid rgba(110, 20, 35, 0.16)',
+        border: '1px solid #DCE3EC',
       }}
     />
   );

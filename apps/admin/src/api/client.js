@@ -117,7 +117,7 @@ const TOKEN_STORAGE_KEY = 'altaf_admin_jwt_token';
 
 export function getAuthToken() {
   try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || '';
   } catch {
     return '';
   }
@@ -126,9 +126,9 @@ export function getAuthToken() {
 export function setAuthToken(token) {
   try {
     if (token) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
@@ -166,6 +166,7 @@ export async function apiRequest(path, options = {}) {
 
 export function createRealtimeSocket() {
   return io(API_BASE_URL, {
+    auth: (cb) => cb({ token: getAuthToken() }),
     transports: ['websocket', 'polling'],
     autoConnect: true,
     reconnectionAttempts: 2,

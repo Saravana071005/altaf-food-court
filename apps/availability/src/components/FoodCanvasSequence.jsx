@@ -153,8 +153,9 @@ const FoodCanvasSequence = forwardRef(function FoodCanvasSequence(
     ctx.drawImage(img, drawX, drawY, drawW, drawH);
     ctx.restore();
 
-    // Subtle soft perimeter studio feather blending 16:9 borders seamlessly into #000000
+    // Soft studio perimeter feather blending all 16:9 borders seamlessly under navy lighten mix-blend
     const edgePad = Math.max(10, drawH * 0.06);
+    const sidePad = Math.max(10, drawW * 0.05);
     const topBlend = ctx.createLinearGradient(0, drawY, 0, drawY + edgePad);
     topBlend.addColorStop(0, '#000000');
     topBlend.addColorStop(1, 'rgba(0,0,0,0)');
@@ -166,6 +167,18 @@ const FoodCanvasSequence = forwardRef(function FoodCanvasSequence(
     botBlend.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = botBlend;
     ctx.fillRect(drawX - 1, drawY + drawH - edgePad - 1, drawW + 2, edgePad + 2);
+
+    const leftBlend = ctx.createLinearGradient(drawX, 0, drawX + sidePad, 0);
+    leftBlend.addColorStop(0, '#000000');
+    leftBlend.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = leftBlend;
+    ctx.fillRect(drawX - 1, drawY - 1, sidePad + 2, drawH + 2);
+
+    const rightBlend = ctx.createLinearGradient(drawX + drawW, 0, drawX + drawW - sidePad, 0);
+    rightBlend.addColorStop(0, '#000000');
+    rightBlend.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rightBlend;
+    ctx.fillRect(drawX + drawW - sidePad - 1, drawY - 1, sidePad + 2, drawH + 2);
 
     // Soft subtle corner gradient at bottom-right perimeter so hard corner contrasts melt cleanly
     const cornerR = Math.max(28, drawW * 0.075);
@@ -335,7 +348,7 @@ const FoodCanvasSequence = forwardRef(function FoodCanvasSequence(
     <canvas
       ref={canvasRef}
       className="food-sequence-canvas"
-      aria-label="ALTAF FOOD COURT 118-frame scroll food transformation"
+      aria-label="ALTHAF FOOD COURT 118-frame scroll food transformation"
     />
   );
 });

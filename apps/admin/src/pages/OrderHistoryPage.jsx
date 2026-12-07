@@ -18,13 +18,20 @@ export default function OrderHistoryPage() {
         orderStatus: normalizeOrderStatus(o.orderStatus, o.paymentStatus),
       }))
       .filter((o) => {
-        if (![ORDER_STATUS.SERVED, ORDER_STATUS.CANCELLED].includes(o.orderStatus)) {
+        if (
+          ![
+            ORDER_STATUS.SERVED,
+            ORDER_STATUS.COMPLETED,
+            ORDER_STATUS.REJECTED,
+            ORDER_STATUS.CANCELLED,
+          ].includes(o.orderStatus)
+        ) {
           return false;
         }
         return (
           !q ||
           o.orderCode.toLowerCase().includes(q) ||
-          formatTableLabel(o.tableNumber).toLowerCase().includes(q) ||
+          formatTableLabel(o.tableNumber, o.orderType).toLowerCase().includes(q) ||
           o.items.some((i) => i.productName.toLowerCase().includes(q))
         );
       });
@@ -66,7 +73,7 @@ export default function OrderHistoryPage() {
                 {archived.map((ord) => (
                   <tr key={ord._id}>
                     <td><strong>{ord.orderCode}</strong></td>
-                    <td>{formatTableLabel(ord.tableNumber)}</td>
+                    <td>{formatTableLabel(ord.tableNumber, ord.orderType)}</td>
                     <td>{ord.items.map((i) => `${i.productName} ×${i.quantity} (${formatCurrency(i.unitPrice)})`).join(', ')}</td>
                     <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
                     <td>

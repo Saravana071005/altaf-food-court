@@ -34,14 +34,17 @@ export default function DashboardPage() {
 
     const totalOrders = normalizedOrders.length;
     const pendingOrders = normalizedOrders.filter(
-      (o) => ![ORDER_STATUS.SERVED, ORDER_STATUS.CANCELLED].includes(o.orderStatus)
+      (o) =>
+        ![ORDER_STATUS.SERVED, ORDER_STATUS.COMPLETED, ORDER_STATUS.CANCELLED, ORDER_STATUS.REJECTED].includes(
+          o.orderStatus
+        )
     ).length;
     const completedOrders = normalizedOrders.filter(
-      (o) => o.orderStatus === ORDER_STATUS.SERVED
+      (o) => o.orderStatus === ORDER_STATUS.SERVED || o.orderStatus === ORDER_STATUS.COMPLETED
     ).length;
 
     const nonCancelled = normalizedOrders.filter(
-      (o) => o.orderStatus !== ORDER_STATUS.CANCELLED
+      (o) => o.orderStatus !== ORDER_STATUS.CANCELLED && o.orderStatus !== ORDER_STATUS.REJECTED
     );
     const paidRevenue = nonCancelled
       .filter((o) => o.paymentStatus === 'PAID')
@@ -155,7 +158,7 @@ export default function DashboardPage() {
         <div className="card kpi-card">
           <div className="kpi-card__top">
             <span className="kpi-card__label">Revenue Summary</span>
-            <span className="kpi-card__icon" style={{ background: '#f7eedc', color: '#8a621c' }}>
+            <span className="kpi-card__icon" style={{ background: 'var(--brand-navy-tint)', color: 'var(--brand-navy)' }}>
               <IndianRupee size={17} />
             </span>
           </div>
@@ -181,7 +184,7 @@ export default function DashboardPage() {
                     <span style={{ color: 'var(--color-muted)' }}>{row.available} avail / {row.total} total</span>
                   </div>
                   <div style={{ height: 10, borderRadius: 99, background: 'var(--color-ivory)', overflow: 'hidden', display: 'flex', border: '1px solid var(--color-border)' }}>
-                    <div style={{ width: `${availPct}%`, background: 'var(--color-burgundy)' }} />
+                    <div style={{ width: `${availPct}%`, background: 'var(--brand-navy)' }} />
                     <div style={{ width: `${unavailPct}%`, background: '#fca5a5' }} />
                   </div>
                 </div>
@@ -198,7 +201,7 @@ export default function DashboardPage() {
               <SlidersHorizontal size={16} />
               Open Menu Management (Master Control)
             </Link>
-            <Link to="/kitchen" className="btn btn-gold">
+            <Link to="/kitchen" className="btn btn-secondary">
               <ChefHat size={16} />
               Open Chef Kitchen Dashboard
             </Link>
@@ -236,7 +239,7 @@ export default function DashboardPage() {
               {orders.slice(0, 6).map((ord) => (
                 <tr key={ord._id}>
                   <td><strong>{ord.orderCode}</strong></td>
-                  <td>{formatTableLabel(ord.tableNumber)}</td>
+                  <td>{formatTableLabel(ord.tableNumber, ord.orderType)}</td>
                   <td>{ord.items.map((i) => `${i.productName} ×${i.quantity}`).join(', ')}</td>
                   <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
                   <td>
