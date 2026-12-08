@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { ArrowDown, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { BRAND } from '../../../../shared/constants/brand.js';
-import { FRAME_COUNT, SEQUENCE_CONFIG } from '../data/foodProduct';
+import { SEQUENCE_CONFIG } from '../data/foodProduct';
 import BrandLogo from './BrandLogo';
+import HeroBrandCard from './HeroBrandCard';
 import FoodCanvasSequence from './FoodCanvasSequence';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -22,8 +23,11 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
   const outerRef = useRef(null);
   const seqRef = useRef(null);
   const scrollCueRef = useRef(null);
-  const progressFillRef = useRef(null);
-  const frameTextRef = useRef(null);
+  const stableProgressRef = useRef(0);
+  const stableViewportWidthRef = useRef(
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const essentialsReadyRef = useRef(false);
 
   const [essentialsReady, setEssentialsReady] = useState(false);
   const [preloadPercent, setPreloadPercent] = useState(0);
@@ -35,6 +39,8 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
   );
 
   const handlePreloadProgress = useCallback(({ essentialLoaded, essentialTotal, loaded, total }) => {
+    // Avoid React re-renders during background scroll caching once loader has dismissed
+    if (essentialsReadyRef.current) return;
     const pct =
       essentialLoaded < essentialTotal
         ? Math.round((essentialLoaded / Math.max(1, essentialTotal)) * 100)
@@ -43,18 +49,8 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
   }, []);
 
   const handleEssentialsReady = useCallback(() => {
+    essentialsReadyRef.current = true;
     setEssentialsReady(true);
-  }, []);
-
-  const handleFrameChange = useCallback((frameIndex) => {
-    const num = frameIndex + 1;
-    const padded = String(num).padStart(3, '0');
-    if (outerRef.current) {
-      outerRef.current.dataset.frame = padded;
-    }
-    if (frameTextRef.current) {
-      frameTextRef.current.textContent = `${padded} / ${FRAME_COUNT}`;
-    }
   }, []);
 
   const handleError = useCallback(() => {
@@ -70,48 +66,69 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
     const isReduced = motionQuery.matches;
     setReducedMotion(isReduced);
 
-    const updateHudDom = (p) => {
+    const updateCueDom = (p) => {
+      // Only update anchor progress when viewport width hasn't just undergone an orientation/layout resize
+      if (Math.abs(window.innerWidth - stableViewportWidthRef.current) <= 40) {
+        stableProgressRef.current = p;
+      }
       outerEl.dataset.progress = p.toFixed(3);
       if (scrollCueRef.current) {
-        scrollCueRef.current.style.opacity = Math.max(0, 1 - p * 12).toFixed(3);
-      }
-      if (progressFillRef.current) {
-        progressFillRef.current.style.transform = `scaleX(${Math.max(0.02, p).toFixed(3)})`;
+        const cueOpacity = Math.max(0, 1 - p * 16);
+        scrollCueRef.current.style.opacity = cueOpacity.toFixed(3);
+        scrollCueRef.current.style.visibility = cueOpacity <= 0.01 ? 'hidden' : 'visible';
       }
     };
 
+    let lastResizeTimer = 0;
     const handleResize = () => {
-      seqRef.current?.resize();
-      ScrollTrigger.refresh();
+      const nextWidth = window.innerWidth;
+      const widthChanged = Math.abs(nextWidth - stableViewportWidthRef.current) > 40;
+      const anchoredP = stableProgressRef.current;
+
+      window.clearTimeout(lastResizeTimer);
+      lastResizeTimer = window.setTimeout(() => {
+        if (widthChanged && anchoredP > 0.01 && anchoredP < 0.99) {
+          const newScrollSpan = Math.max(1, outerEl.offsetHeight - window.innerHeight);
+          const targetTop = outerEl.offsetTop + anchoredP * newScrollSpan;
+          window.scrollTo({ top: targetTop, behavior: 'instant' });
+          document.documentElement.scrollTop = targetTop;
+          seqRef.current?.setScrollProgress(anchoredP);
+          updateCueDom(anchoredP);
+        }
+        stableViewportWidthRef.current = window.innerWidth;
+        ScrollTrigger.refresh();
+      }, 90);
     };
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
 
     if (isReduced || canvasFailed) {
-      updateHudDom(1);
+      updateCueDom(1);
       seqRef.current?.setScrollProgress(1);
       if (typeof onProgressChange === 'function') {
         onProgressChange(1);
       }
       return () => {
+        window.clearTimeout(lastResizeTimer);
         window.removeEventListener('resize', handleResize);
         window.removeEventListener('orientationchange', handleResize);
       };
     }
 
-    updateHudDom(0);
+    updateCueDom(0);
 
     const gsapCtx = gsap.context(() => {
       ScrollTrigger.create({
         trigger: outerEl,
         start: 'top top',
         end: 'bottom bottom',
-        scrub: 0.18,
+        // Immediate driver: buttery exponential interpolation is managed cleanly by FoodCanvasSequence
+        scrub: true,
         invalidateOnRefresh: true,
         onUpdate: (self) => {
           const p = self.progress;
           seqRef.current?.setScrollProgress(p);
-          updateHudDom(p);
+          updateCueDom(p);
           if (typeof onProgressChange === 'function') {
             onProgressChange(p);
           }
@@ -124,6 +141,7 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
     });
 
     return () => {
+      window.clearTimeout(lastResizeTimer);
       window.cancelAnimationFrame(rafRefresh);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
@@ -131,42 +149,26 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
     };
   }, [canvasFailed, onProgressChange]);
 
-  const brandOverlay = (
-    <aside className="hero-glass-panel" aria-label="Brand identity">
-      <div className="hero-glass-panel__accent" aria-hidden="true" />
-      <div className="hero-glass-panel__brand-row">
-        <BrandLogo size="sm" showWordmark={false} />
-        <h1 className="hero-glass-panel__title">
-          <span className="hero-glass-panel__navy">{BRAND.shortTop}</span>
-          <span className="hero-glass-panel__sub">{BRAND.shortBottom}</span>
-        </h1>
-      </div>
-      <p className="hero-glass-panel__desc">
-        {restaurant?.tagline || BRAND.tagline}
-      </p>
-      <div className="hero-glass-panel__cta">
-        <a href="#availability-section" className="btn btn-primary btn-sm">
-          Explore Live Menu <ArrowDown size={14} />
-        </a>
-      </div>
-    </aside>
-  );
-
   if (canvasFailed) {
+    const isPortrait =
+      typeof window !== 'undefined' && window.innerHeight > window.innerWidth * 1.05;
     return (
       <section
         id="food-experience"
         className="hero-3d-stage hero-3d-stage--fallback"
         data-progress="1.000"
-        data-frame="118"
       >
-        <div className="hero-ambient-lighting" aria-hidden="true" />
         <img
-          src={SEQUENCE_CONFIG.fallbackImage}
+          src={isPortrait ? SEQUENCE_CONFIG.portraitFallbackImage : SEQUENCE_CONFIG.fallbackImage}
+          onError={(e) => {
+            if (e.currentTarget.src !== SEQUENCE_CONFIG.secondaryFallbackImage) {
+              e.currentTarget.src = SEQUENCE_CONFIG.secondaryFallbackImage;
+            }
+          }}
           alt="ALTHAF FOOD COURT Signature Chicken Fried Rice"
           className="hero-fallback-full-img"
         />
-        {brandOverlay}
+        <HeroBrandCard restaurant={restaurant} />
       </section>
     );
   }
@@ -177,23 +179,18 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
       id="food-experience"
       className="food-scroll-outer"
       data-progress="0.000"
-      data-frame="001"
-      data-total-frames={String(FRAME_COUNT)}
       aria-label="ALTHAF FOOD COURT Scroll-Driven Food Transformation Hero"
     >
       <div className="food-sticky-stage">
-        <div className="hero-ambient-lighting" aria-hidden="true" />
-
         <FoodCanvasSequence
           ref={seqRef}
           reducedMotion={reducedMotion}
           onPreloadProgress={handlePreloadProgress}
           onEssentialsReady={handleEssentialsReady}
-          onFrameChange={handleFrameChange}
           onError={handleError}
         />
 
-        {brandOverlay}
+        <HeroBrandCard restaurant={restaurant} />
 
         {!essentialsReady ? (
           <div className="hero-preload-overlay" role="status" aria-live="polite">
@@ -207,18 +204,8 @@ export default function FoodBowlScroll({ restaurant, onProgressChange }) {
 
         <div className="hero-bottom-hud">
           <div ref={scrollCueRef} className="hero-scroll-cue" aria-hidden="true">
-            <span>Scroll to Explore</span>
-            <ChevronDown size={15} className="hero-scroll-cue__icon" />
-          </div>
-
-          <div className="hero-progress-hud" aria-label="Sequence progress">
-            <span className="hero-progress-hud__dot" aria-hidden="true" />
-            <div className="hero-progress-hud__track">
-              <div ref={progressFillRef} className="hero-progress-hud__fill" />
-            </div>
-            <span ref={frameTextRef} className="hero-progress-hud__num">
-              001 / {FRAME_COUNT}
-            </span>
+            <span>Scroll to explore</span>
+            <ChevronDown size={14} className="hero-scroll-cue__icon" />
           </div>
         </div>
       </div>

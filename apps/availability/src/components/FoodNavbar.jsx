@@ -12,11 +12,11 @@ export default function FoodNavbar({ onRefresh, loading = false }) {
   return (
     <header className="avail-header">
       <div className="container avail-header__inner">
-        <a href="#food-experience" aria-label="ALTHAF FOOD COURT Home">
-          <BrandLogo size="sm" subtitle="Live Kitchen Showcase" />
+        <a href="#food-experience" aria-label="ALTHAF FOOD COURT Home" className="avail-header__brand">
+          <BrandLogo variant="light" size="sm" subtitle="Live Kitchen Showcase" />
         </a>
 
-        <nav className="avail-nav-links hide-on-mobile" aria-label="Primary sections">
+        <nav className="avail-nav-links" aria-label="Primary sections">
           <a href="#food-experience" className="avail-nav-link">Experience</a>
           <a href="#availability-section" className="avail-nav-link">Menu Availability</a>
           <a href="#service-radius" className="avail-nav-link">Service Area</a>
@@ -24,16 +24,16 @@ export default function FoodNavbar({ onRefresh, loading = false }) {
         </nav>
 
         <div className="avail-header__actions">
-          <span className="badge badge-silver hide-on-mobile">
+          <span className="avail-header__live-pill">
             <Store size={12} /> Live Availability
           </span>
           <button
             type="button"
-            className="btn btn-outline btn-sm"
+            className="avail-header__refresh-btn"
             onClick={onRefresh}
             disabled={loading}
           >
-            <RefreshCw size={14} className={loading ? 'spin-icon' : ''} /> Refresh
+            <RefreshCw size={13} className={loading ? 'spin-icon' : ''} /> Refresh
           </button>
           <button
             type="button"
@@ -42,7 +42,7 @@ export default function FoodNavbar({ onRefresh, loading = false }) {
             aria-expanded={mobileMenuOpen}
             onClick={() => setMobileMenuOpen((v) => !v)}
           >
-            {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+            {mobileMenuOpen ? <X size={17} /> : <Menu size={17} />}
           </button>
         </div>
       </div>
@@ -50,7 +50,7 @@ export default function FoodNavbar({ onRefresh, loading = false }) {
       {mobileMenuOpen ? (
         <nav className="avail-mobile-drawer" aria-label="Mobile sections">
           <a href="#food-experience" className="avail-mobile-drawer__link" onClick={handleLinkClick}>
-            Signature Bowl Experience
+            Signature Wok Experience
           </a>
           <a href="#availability-section" className="avail-mobile-drawer__link" onClick={handleLinkClick}>
             Today&apos;s Menu Availability

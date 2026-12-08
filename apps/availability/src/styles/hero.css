@@ -1,9 +1,9 @@
-/* ALTHAF FOOD COURT — Pure #000000 Black 4K 118-Frame Studio Hero Stage */
+/* ALTHAF FOOD COURT — Pure #000000 Black Studio Stage + Apple-Inspired Liquid Glass Branding */
 
 .food-scroll-outer {
   position: relative;
   width: 100%;
-  height: 460svh;
+  height: 420svh;
   background: #000000;
   color: #FFFFFF;
 }
@@ -13,7 +13,8 @@
   top: 0;
   width: 100%;
   height: 100svh;
-  min-height: 560px;
+  height: 100dvh;
+  min-height: 540px;
   overflow: hidden;
   background: #000000;
 }
@@ -22,18 +23,19 @@
   position: relative;
   width: 100%;
   height: 100svh;
-  min-height: 560px;
+  height: 100dvh;
+  min-height: 540px;
   overflow: hidden;
   background: #000000;
   color: #FFFFFF;
 }
 
-/* Zero blue/navy glow, gradients, or screen overlays over the pure #000000 4K canvas */
+/* Zero blue glow, haze, gradients, or screen overlays over the pure #000000 canvas */
 .hero-ambient-lighting {
   display: none;
 }
 
-/* Native pixel-accurate rendering preserving #000000 surround and 4K food tones cleanly */
+/* Native pixel-accurate rendering matching pure #000000 stage seamlessly */
 .food-sequence-canvas {
   position: relative;
   z-index: 2;
@@ -45,35 +47,71 @@
   mix-blend-mode: normal;
 }
 
-/* Crisp White & Navy Brand Showcase Card tucked clear of central dish */
+/* Apple-Inspired Dark Liquid Glass Branding Panel floating cleanly over #000000 */
 .hero-glass-panel {
   position: absolute;
   z-index: 4;
   left: clamp(1rem, 2.8vw, 2.75rem);
-  top: clamp(5.2rem, 11.5vh, 6.8rem);
-  width: min(338px, calc(100vw - 2rem));
+  top: calc(clamp(4.8rem, 11vh, 6.2rem) + env(safe-area-inset-top, 0px));
+  width: min(344px, calc(100vw - 2rem));
   padding: 1.15rem 1.35rem 1.25rem;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.95);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid #C7D2E2;
+  border-radius: 22px;
+  overflow: hidden;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(23, 41, 71, 0.32) 48%,
+    rgba(8, 13, 24, 0.5) 100%
+  );
+  backdrop-filter: blur(26px) saturate(175%);
+  -webkit-backdrop-filter: blur(26px) saturate(175%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
-    0 22px 48px rgba(10, 20, 38, 0.36),
-    0 0 0 1px rgba(255, 255, 255, 0.45) inset;
+    0 24px 56px rgba(0, 0, 0, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(199, 210, 226, 0.1);
   pointer-events: none;
-  color: #172947;
+  color: #FFFFFF;
+}
+
+/* Subtle diagonal specular glass sheen across upper refraction surface */
+.hero-glass-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    124deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.04) 36%,
+    rgba(255, 255, 255, 0) 64%
+  );
+}
+
+/* Delicate inner specular edge ring */
+.hero-glass-panel::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 21px;
+  pointer-events: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .hero-glass-panel__accent {
-  width: 68px;
-  height: 4px;
-  margin-bottom: 0.75rem;
+  position: relative;
+  z-index: 1;
+  width: 60px;
+  height: 3.5px;
+  margin-bottom: 0.72rem;
   border-radius: 999px;
-  background: linear-gradient(90deg, #172947 0%, #1B2E4C 65%, #C7D2E2 100%);
+  background: linear-gradient(90deg, rgba(199, 210, 226, 0.85) 0%, rgba(27, 46, 76, 0.92) 100%);
 }
 
 .hero-glass-panel__brand-row {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 0.78rem;
@@ -83,16 +121,17 @@
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: 0.08rem;
 }
 
 .hero-glass-panel__navy {
   font-family: var(--font-heading);
-  font-size: clamp(1.38rem, 2.3vw, 1.8rem);
+  font-size: clamp(1.36rem, 2.25vw, 1.78rem);
   font-weight: 800;
   line-height: 1.02;
-  letter-spacing: 0.06em;
-  color: #172947;
+  letter-spacing: 0.07em;
+  color: #FFFFFF;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
 }
 
 .hero-glass-panel__sub {
@@ -101,51 +140,117 @@
   font-weight: 700;
   letter-spacing: 0.24em;
   text-transform: uppercase;
-  color: #64748B;
+  color: #C7D2E2;
 }
 
 .hero-glass-panel__desc {
-  margin: 0.7rem 0 0;
+  position: relative;
+  z-index: 1;
+  margin: 0.68rem 0 0;
   font-size: 0.84rem;
-  line-height: 1.5;
-  color: #64748B;
+  line-height: 1.48;
+  color: rgba(226, 232, 240, 0.88);
 }
 
 .hero-glass-panel__cta {
-  margin-top: 0.85rem;
+  position: relative;
+  z-index: 1;
+  margin-top: 0.88rem;
   pointer-events: auto;
 }
 
-/* Mobile composition: place compact White/Navy Brand Card cleanly ABOVE canvas dish */
-@media (max-width: 899px) {
+.hero-glass-cta-btn {
+  background: linear-gradient(135deg, rgba(23, 41, 71, 0.9) 0%, rgba(27, 46, 76, 0.85) 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(199, 210, 226, 0.36);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(8px);
+}
+
+.hero-glass-cta-btn:not(:disabled):hover {
+  background: linear-gradient(135deg, rgba(29, 53, 92, 0.96) 0%, rgba(36, 62, 105, 0.92) 100%);
+  border-color: rgba(255, 255, 255, 0.48);
+}
+
+/* Mobile Portrait & Compact Tablet/Mobile Layout */
+@media (max-width: 1023px) {
   .food-scroll-outer {
-    height: 360svh;
+    height: 340svh;
+    height: 340dvh;
   }
 
   .hero-glass-panel {
     left: 50%;
-    top: 4.9rem;
+    top: calc(64px + env(safe-area-inset-top, 0px));
     transform: translateX(-50%);
-    width: min(360px, calc(100vw - 1.5rem));
-    padding: 0.85rem 1rem 0.95rem;
+    width: min(374px, calc(100vw - 1.25rem));
+    padding: 0.72rem 0.95rem 0.78rem;
+    border-radius: 18px;
     text-align: left;
   }
 
+  .hero-glass-panel::after {
+    border-radius: 17px;
+  }
+
   .hero-glass-panel__accent {
-    margin-bottom: 0.5rem;
+    width: 44px;
     height: 3px;
+    margin-bottom: 0.44rem;
+  }
+
+  .hero-glass-panel .brand-logo--sm .brand-logo__seal-frame {
+    border-radius: 10px;
+    padding: 1.5px;
+  }
+
+  .hero-glass-panel .brand-logo--sm .brand-logo__artwork {
+    height: 34px;
+    border-radius: 8px;
   }
 
   .hero-glass-panel__navy {
-    font-size: 1.25rem;
+    font-size: 1.14rem;
+  }
+
+  .hero-glass-panel__sub {
+    font-size: 0.62rem;
+    letter-spacing: 0.2em;
   }
 
   .hero-glass-panel__desc {
-    font-size: 0.78rem;
-    margin-top: 0.48rem;
+    font-size: 0.74rem;
+    line-height: 1.38;
+    margin-top: 0.42rem;
   }
 
   .hero-glass-panel__cta {
+    display: none;
+  }
+}
+
+/* Short mobile viewports & mobile landscape: tuck slim glass panel to top-left cleanly clear of 52px header */
+@media (max-height: 540px) and (max-width: 1023px) {
+  .food-scroll-outer {
+    height: 320svh;
+    height: 320dvh;
+  }
+
+  .hero-glass-panel {
+    width: min(260px, calc(100vw - 2rem));
+    left: 1rem;
+    transform: none;
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    padding: 0.56rem 0.78rem;
+  }
+
+  .hero-glass-panel__accent {
+    margin-bottom: 0.32rem;
+  }
+
+  .hero-glass-panel__desc {
     display: none;
   }
 }
@@ -176,10 +281,10 @@
 }
 
 .hero-loader-ring {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
-  border: 2.5px solid rgba(199, 210, 226, 0.25);
+  border: 2.5px solid rgba(199, 210, 226, 0.22);
   border-top-color: #FFFFFF;
   border-right-color: #C7D2E2;
   animation: heroSpinLoader 0.9s linear infinite;
@@ -188,11 +293,11 @@
 .hero-loader-text {
   margin: 0;
   font-family: var(--font-button);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #FFFFFF;
+  color: rgba(255, 255, 255, 0.92);
   text-align: center;
 }
 
@@ -202,37 +307,45 @@
   }
 }
 
-/* Bottom crisp scroll cue & progress bar in White & Silver */
+/* Minimal translucent Liquid Glass bottom scroll cue (fades out cleanly once scrolling begins) */
 .hero-bottom-hud {
   position: absolute;
   left: 50%;
-  bottom: clamp(0.9rem, 2.8vh, 1.65rem);
+  bottom: calc(clamp(0.85rem, 2.5vh, 1.5rem) + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 5;
   pointer-events: none;
-  width: min(420px, calc(100% - 2rem));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
 }
 
 .hero-scroll-cue {
   display: inline-flex;
   align-items: center;
   gap: 0.42rem;
-  padding: 0.38rem 1rem;
+  padding: 0.42rem 1.05rem;
+  white-space: nowrap;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid #C7D2E2;
-  color: #172947;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(23, 41, 71, 0.34) 55%,
+    rgba(8, 13, 24, 0.48) 100%
+  );
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
   font-family: var(--font-button);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  box-shadow: 0 8px 20px rgba(10, 20, 38, 0.28);
-  transition: opacity 180ms ease;
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: opacity 220ms ease;
 }
 
 .hero-scroll-cue__icon {
@@ -246,49 +359,6 @@
   50% {
     transform: translateY(4px);
   }
-}
-
-.hero-progress-hud {
-  width: min(320px, 92%);
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  font-family: var(--font-button);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  color: #FFFFFF;
-}
-
-.hero-progress-hud__dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #FFFFFF;
-  border: 1.5px solid #C7D2E2;
-}
-
-.hero-progress-hud__track {
-  flex: 1;
-  height: 3px;
-  border-radius: 999px;
-  background: rgba(199, 210, 226, 0.28);
-  overflow: hidden;
-}
-
-.hero-progress-hud__fill {
-  width: 100%;
-  height: 100%;
-  transform-origin: left center;
-  transform: scaleX(0.02);
-  background: linear-gradient(90deg, #C7D2E2 0%, #FFFFFF 100%);
-}
-
-.hero-progress-hud__num {
-  font-variant-numeric: tabular-nums;
-  min-width: 64px;
-  text-align: right;
-  color: #C7D2E2;
 }
 
 .hero-fallback-full-img {

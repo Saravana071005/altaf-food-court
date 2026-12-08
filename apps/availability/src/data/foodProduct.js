@@ -14,24 +14,74 @@ export const FOOD_THEME = {
 export const FRAME_COUNT = 118;
 export const MAX_FRAME_INDEX = FRAME_COUNT - 1; // 117
 
-export const SEQUENCE_CONFIG = {
-  basePath: '/frames/enhanced_4k_frames',
-  manifestUrl: '/frames/enhanced_4k_frames/manifest.json',
-  frameCount: FRAME_COUNT,
-  maxFrameIndex: MAX_FRAME_INDEX,
-  width: 3840,
-  height: 2160,
-  fallbackImage: '/frames/enhanced_4k_frames/frame-118.png',
-  secondaryFallbackImage: fallbackBowlImage,
-  // First-load essential stride ensures frame 001, key checkpoints, and frame 118 decode cleanly before dismissing loader
-  essentialStride: 10,
-  desktopBatchSize: 3,
-  mobileBatchSize: 2,
+export const SEQUENCE_PROFILES = {
+  desktop: {
+    key: 'desktop',
+    basePath: '/frames/desktop-frames',
+    manifestUrl: '/frames/desktop-frames/manifest.json',
+    pngFallbackPath: '/frames/enhanced_4k_frames',
+    width: 3840,
+    height: 2160,
+    essentialStride: 10,
+    desktopBatchSize: 4,
+    mobileBatchSize: 3,
+  },
+  mobile: {
+    key: 'mobile',
+    basePath: '/frames/mobile-frames',
+    manifestUrl: '/frames/mobile-frames/manifest.json',
+    pngFallbackPath: '/frames/enhanced_4k_frames',
+    width: 2160,
+    height: 3840,
+    essentialStride: 10,
+    desktopBatchSize: 3,
+    mobileBatchSize: 3,
+  },
 };
 
-export function buildFrameUrl(index) {
+export const SEQUENCE_CONFIG = {
+  ...SEQUENCE_PROFILES.desktop,
+  frameCount: FRAME_COUNT,
+  maxFrameIndex: MAX_FRAME_INDEX,
+  fallbackImage: '/frames/desktop-frames/frame-118.webp',
+  portraitFallbackImage: '/frames/mobile-frames/frame-118.webp',
+  secondaryFallbackImage: fallbackBowlImage,
+};
+
+let cachedWebpSupport = null;
+
+export function supportsWebP() {
+  if (cachedWebpSupport !== null) return cachedWebpSupport;
+  if (typeof document === 'undefined') return true;
+  try {
+    const c = document.createElement('canvas');
+    if (typeof c.toDataURL === 'function') {
+      cachedWebpSupport = c.toDataURL('image/webp').startsWith('data:image/webp');
+      return cachedWebpSupport;
+    }
+  } catch {
+    // ignore
+  }
+  cachedWebpSupport = true;
+  return cachedWebpSupport;
+}
+
+/**
+ * Select landscape 16:9 (desktop) vs 9:16 portrait (mobile) frame profile strictly
+ * from viewport aspect ratio so tablets/phones dynamically pick the optimal orientation.
+ */
+export function selectSequenceProfile(viewportWidth, viewportHeight) {
+  const vw = Math.max(1, Number(viewportWidth) || 1280);
+  const vh = Math.max(1, Number(viewportHeight) || 720);
+  return vh > vw * 1.05 ? SEQUENCE_PROFILES.mobile : SEQUENCE_PROFILES.desktop;
+}
+
+export function buildFrameUrl(index, profile = SEQUENCE_PROFILES.desktop, useWebp = supportsWebP()) {
   const num = String(index + 1).padStart(3, '0');
-  return `${SEQUENCE_CONFIG.basePath}/frame-${num}.png`;
+  if (!useWebp) {
+    return `${profile.pngFallbackPath}/frame-${num}.png`;
+  }
+  return `${profile.basePath}/frame-${num}.webp`;
 }
 
 export function getFrameIndexFromProgress(scrollProgress) {
