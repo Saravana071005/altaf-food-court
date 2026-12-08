@@ -50,17 +50,35 @@ const orderSchema = new mongoose.Schema(
     },
     orderType: {
       type: String,
-      enum: ['DINE_IN', 'TAKEAWAY'],
-      default: 'DINE_IN',
+      enum: ['DINING', 'DINE_IN', 'TAKEAWAY'],
+      default: 'DINING',
     },
     tableNumber: {
       type: Number,
       required: function () {
-        return this.orderType === 'DINE_IN';
+        return this.orderType !== 'TAKEAWAY';
       },
       min: 1,
       max: 6,
       default: null,
+    },
+    customer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Customer',
+      default: null,
+      index: true,
+    },
+    customerName: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 80,
+    },
+    customerMobile: {
+      type: String,
+      default: '',
+      trim: true,
+      index: true,
     },
     items: {
       type: [orderItemSnapshotSchema],
@@ -68,6 +86,16 @@ const orderSchema = new mongoose.Schema(
         validator: (arr) => Array.isArray(arr) && arr.length > 0,
         message: 'Order must contain at least one item.',
       },
+    },
+    subtotalAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    taxAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     totalAmount: {
       type: Number,
@@ -145,5 +173,7 @@ const orderSchema = new mongoose.Schema(
 
 orderSchema.index({ tableNumber: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
+orderSchema.index({ customer: 1, createdAt: -1 });
+orderSchema.index({ customerMobile: 1, createdAt: -1 });
 
 export const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);

@@ -12,6 +12,7 @@ import {
 } from '../constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../constants/payment.js';
 import { TABLE_COUNT, TABLE_OCCUPANCY } from '../constants/tables.js';
+import { recalculateCustomerTotals, upsertCustomerOnOrderCreate } from '../services/customerService.js';
 import { emitRealtimeEvent, emitRoleEvent } from '../services/socketService.js';
 import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
 import {
@@ -20,6 +21,11 @@ import {
   verifyCancellationToken,
 } from '../utils/cancellationToken.js';
 import { generateUniqueOrderCode } from '../utils/orderCode.js';
+import {
+  maskMobileNumber,
+  normalizeIndianMobile,
+  validateCustomerName,
+} from '../utils/phoneValidation.js';
 
 const ADMIN_UPDATABLE_STATUSES = [
   ORDER_STATUS.ACCEPTED,
@@ -43,14 +49,38 @@ export function buildOrderLookupQuery(idParam) {
   return { orderCode: normalizedCode };
 }
 
+export function normalizeStoredOrderType(rawType) {
+  return rawType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINING';
+}
+
 export function sanitizeOrderForResponse(doc) {
   if (!doc) return null;
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
   delete obj.cancellationTokenHash;
   delete obj.cancellationToken;
-  obj.orderType = obj.orderType || 'DINE_IN';
+  obj.orderType = normalizeStoredOrderType(obj.orderType);
   obj.orderStatus = normalizeOrderStatus(obj.orderStatus, obj.paymentStatus);
+  obj.customerName = obj.customerName || '';
+  obj.customerMobile = obj.customerMobile || '';
+  obj.subtotalAmount = Number(obj.subtotalAmount ?? obj.totalAmount ?? 0);
+  obj.taxAmount = Number(obj.taxAmount ?? 0);
   return obj;
+}
+
+export function sanitizeOrderForKitchen(doc) {
+  const base = sanitizeOrderForResponse(doc);
+  if (!base) return null;
+  delete base.customer;
+  delete base.customerMobile;
+  return base;
+}
+
+export function sanitizeOrderForPublic(doc) {
+  const base = sanitizeOrderForResponse(doc);
+  if (!base) return null;
+  delete base.customer;
+  base.customerMobile = maskMobileNumber(base.customerMobile);
+  return base;
 }
 
 export async function refreshTableOccupancy(tableNumber) {
@@ -80,16 +110,20 @@ export async function refreshTableOccupancy(tableNumber) {
   }
 }
 
-export function syncOrderRealtimeEvents(sanitizedOrder) {
-  emitRoleEvent(['ADMIN'], 'order:updated', { order: sanitizedOrder });
-  emitRealtimeEvent('order:updated', { order: sanitizedOrder });
+export function syncOrderRealtimeEvents(rawOrder) {
+  const adminOrder = sanitizeOrderForResponse(rawOrder);
+  const publicOrder = sanitizeOrderForPublic(rawOrder);
+  const kitchenOrder = sanitizeOrderForKitchen(rawOrder);
 
-  if (isKitchenVisibleStatus(sanitizedOrder.orderStatus)) {
-    emitRoleEvent(['CHEF'], 'kitchen:order:updated', { order: sanitizedOrder });
+  emitRoleEvent(['ADMIN'], 'order:updated', { order: adminOrder });
+  emitRealtimeEvent('order:updated', { order: publicOrder });
+
+  if (isKitchenVisibleStatus(kitchenOrder.orderStatus)) {
+    emitRoleEvent(['CHEF'], 'kitchen:order:updated', { order: kitchenOrder });
   } else {
     emitRoleEvent(['CHEF'], 'kitchen:order:removed', {
-      orderId: String(sanitizedOrder._id),
-      orderCode: sanitizedOrder.orderCode,
+      orderId: String(kitchenOrder._id),
+      orderCode: kitchenOrder.orderCode,
     });
   }
 }
@@ -97,19 +131,32 @@ export function syncOrderRealtimeEvents(sanitizedOrder) {
 export const createOrder = asyncHandler(async (req, res) => {
   const {
     tableNumber,
-    orderType = 'DINE_IN',
+    orderType = 'DINING',
     items,
     paymentMethod,
     customerNote,
+    customerName,
+    customerMobile,
+    mobileNumber,
   } = req.body || {};
 
-  const normalizedType = orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN';
+  const nameValidation = validateCustomerName(customerName);
+  if (!nameValidation.valid) {
+    return sendError(res, nameValidation.error, 400);
+  }
+
+  const mobileValidation = normalizeIndianMobile(customerMobile ?? mobileNumber);
+  if (!mobileValidation.valid) {
+    return sendError(res, mobileValidation.error, 400);
+  }
+
+  const normalizedType = orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINING';
   let parsedTable = null;
 
-  if (normalizedType === 'DINE_IN') {
+  if (normalizedType === 'DINING') {
     parsedTable = Number(tableNumber);
     if (!Number.isInteger(parsedTable) || parsedTable < 1 || parsedTable > TABLE_COUNT) {
-      return sendError(res, `Valid dine-in tableNumber (1 to ${TABLE_COUNT}) is required.`, 400);
+      return sendError(res, `Valid dining tableNumber (1 to ${TABLE_COUNT}) is required.`, 400);
     }
 
     const tableExists = await Table.exists({ tableNumber: parsedTable });
@@ -161,39 +208,62 @@ export const createOrder = asyncHandler(async (req, res) => {
     });
   }
 
-  const totalAmount = snapshotItems.reduce((sum, item) => sum + item.lineTotal, 0);
+  const subtotalAmount = snapshotItems.reduce((sum, item) => sum + item.lineTotal, 0);
+  const taxAmount = 0;
+  const totalAmount = subtotalAmount + taxAmount;
   const orderCode = await generateUniqueOrderCode(Order);
   const cancellationToken = generateCancellationToken();
   const cancellationTokenHash = hashCancellationToken(cancellationToken);
+  const orderTimestamp = new Date();
 
-  const created = await Order.create({
-    orderCode,
-    orderType: normalizedType,
-    tableNumber: parsedTable,
-    items: snapshotItems,
-    totalAmount,
-    paymentMethod,
-    paymentStatus: PAYMENT_STATUS.PENDING,
-    orderStatus: ORDER_STATUS.NEW,
-    customerNote: String(customerNote || '').trim(),
-    cancellationTokenHash,
+  const customerDoc = await upsertCustomerOnOrderCreate({
+    name: nameValidation.name,
+    mobileNumber: mobileValidation.normalized,
+    orderTotal: totalAmount,
+    orderDate: orderTimestamp,
   });
+
+  let created;
+  try {
+    created = await Order.create({
+      orderCode,
+      orderType: normalizedType,
+      tableNumber: parsedTable,
+      customer: customerDoc._id,
+      customerName: nameValidation.name,
+      customerMobile: mobileValidation.normalized,
+      items: snapshotItems,
+      subtotalAmount,
+      taxAmount,
+      totalAmount,
+      paymentMethod,
+      paymentStatus: PAYMENT_STATUS.PENDING,
+      orderStatus: ORDER_STATUS.NEW,
+      customerNote: String(customerNote || '').trim(),
+      cancellationTokenHash,
+    });
+  } catch (err) {
+    await recalculateCustomerTotals(customerDoc._id).catch(() => {});
+    throw err;
+  }
 
   if (parsedTable) {
     await refreshTableOccupancy(parsedTable);
   }
 
-  const sanitizedOrder = sanitizeOrderForResponse(created);
-  // Newly placed orders appear strictly on Admin dashboard only — NOT sent to Chef until Admin accepts
-  emitRoleEvent(['ADMIN'], 'order:created', { order: sanitizedOrder });
+  const sanitizedAdminOrder = sanitizeOrderForResponse(created);
+  const sanitizedPublicOrder = sanitizeOrderForPublic(created);
+
+  emitRoleEvent(['ADMIN'], 'order:created', { order: sanitizedAdminOrder });
+  emitRoleEvent(['ADMIN'], 'customers:updated', { customerId: String(customerDoc._id) });
   if (parsedTable) {
     emitRealtimeEvent('table:updated', { tableNumber: parsedTable });
   }
 
   return sendSuccess(
     res,
-    { ...sanitizedOrder, cancellationToken },
-    'Dine-in order placed successfully.',
+    { ...sanitizedPublicOrder, cancellationToken },
+    'Dining order placed successfully.',
     201
   );
 });
@@ -208,7 +278,12 @@ export const listOrders = asyncHandler(async (req, res) => {
   if (search && String(search).trim()) {
     const q = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(q, 'i');
-    filter.$or = [{ orderCode: regex }, { 'items.productName': regex }];
+    filter.$or = [
+      { orderCode: regex },
+      { customerName: regex },
+      { customerMobile: regex },
+      { 'items.productName': regex },
+    ];
   }
 
   const rawOrders = await Order.find(filter)
@@ -239,12 +314,12 @@ export const listKitchenOrders = asyncHandler(async (req, res) => {
   }
 
   const rawOrders = await Order.find(filter)
-    .select('-cancellationTokenHash')
+    .select('-cancellationTokenHash -customerMobile -customer')
     .sort({ acceptedAt: 1, createdAt: 1 })
     .lean();
 
   const sanitized = rawOrders
-    .map(sanitizeOrderForResponse)
+    .map(sanitizeOrderForKitchen)
     .filter((ord) => isKitchenVisibleStatus(ord.orderStatus));
 
   return sendSuccess(res, sanitized);
@@ -260,17 +335,13 @@ export const getOrderById = asyncHandler(async (req, res) => {
   if (!order) {
     return sendError(res, 'Order not found.', 404);
   }
-  return sendSuccess(res, sanitizeOrderForResponse(order));
+  return sendSuccess(res, sanitizeOrderForPublic(order));
 });
 
 export const updateOrderStatus = asyncHandler(async (req, res) => {
   const { orderStatus, reason } = req.body || {};
   if (!ADMIN_UPDATABLE_STATUSES.includes(orderStatus)) {
-    return sendError(
-      res,
-      'Invalid orderStatus for Admin update.',
-      400
-    );
+    return sendError(res, 'Invalid orderStatus for Admin update.', 400);
   }
 
   const targetStatus =
@@ -342,10 +413,18 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   order.orderStatus = targetStatus;
   await order.save();
 
+  if (
+    order.customer &&
+    (targetStatus === ORDER_STATUS.REJECTED || targetStatus === ORDER_STATUS.CANCELLED)
+  ) {
+    await recalculateCustomerTotals(order.customer);
+    emitRoleEvent(['ADMIN'], 'customers:updated', { customerId: String(order.customer) });
+  }
+
   await refreshTableOccupancy(order.tableNumber);
 
   const sanitized = sanitizeOrderForResponse(order);
-  syncOrderRealtimeEvents(sanitized);
+  syncOrderRealtimeEvents(order);
   if (order.tableNumber) {
     emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
   }
@@ -400,13 +479,13 @@ export const updateKitchenOrderStatus = asyncHandler(async (req, res) => {
 
   await order.save();
 
-  const sanitized = sanitizeOrderForResponse(order);
-  syncOrderRealtimeEvents(sanitized);
+  const sanitizedKitchen = sanitizeOrderForKitchen(order);
+  syncOrderRealtimeEvents(order);
 
   return sendSuccess(
     res,
-    sanitized,
-    `Kitchen updated ${sanitized.orderCode} to ${sanitized.orderStatus}.`
+    sanitizedKitchen,
+    `Kitchen updated ${sanitizedKitchen.orderCode} to ${sanitizedKitchen.orderStatus}.`
   );
 });
 
@@ -450,13 +529,18 @@ export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
   order.cancelledBy = 'CUSTOMER';
   await order.save();
 
+  if (order.customer) {
+    await recalculateCustomerTotals(order.customer);
+    emitRoleEvent(['ADMIN'], 'customers:updated', { customerId: String(order.customer) });
+  }
+
   await refreshTableOccupancy(order.tableNumber);
 
-  const sanitized = sanitizeOrderForResponse(order);
-  syncOrderRealtimeEvents(sanitized);
+  const sanitizedPublic = sanitizeOrderForPublic(order);
+  syncOrderRealtimeEvents(order);
   if (order.tableNumber) {
     emitRealtimeEvent('table:updated', { tableNumber: order.tableNumber });
   }
 
-  return sendSuccess(res, sanitized, `Order ${sanitized.orderCode} has been cancelled.`);
+  return sendSuccess(res, sanitizedPublic, `Order ${sanitizedPublic.orderCode} has been cancelled.`);
 });

@@ -15,6 +15,7 @@ import {
   ReceiptIndianRupee,
   History,
   Settings,
+  Users,
   LogOut,
   Menu,
   X,
@@ -46,6 +47,7 @@ const ADMIN_NAV_ITEMS = [
   { to: '/qr-codes', label: 'QR Code Management', icon: QrCode },
   { to: '/billing', label: 'Billing', icon: ReceiptIndianRupee },
   { to: '/history', label: 'Order History', icon: History },
+  { to: '/customers', label: 'Customer Details', icon: Users },
   { to: '/settings', label: 'Settings & Staff', icon: Settings },
 ];
 

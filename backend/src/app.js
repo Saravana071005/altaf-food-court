@@ -14,6 +14,7 @@ import availabilityRoutes from './routes/availabilityRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
 import tableRoutes from './routes/tableRoutes.js';
 import billingRoutes from './routes/billingRoutes.js';
+import customerRoutes from './routes/customerRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
 
@@ -66,6 +67,7 @@ export function createExpressApp() {
   app.use('/api/orders', orderRoutes);
   app.use('/api/tables', tableRoutes);
   app.use('/api/billing', billingRoutes);
+  app.use('/api/customers', customerRoutes);
   app.use('/api/settings', settingsRoutes);
 
   app.use(notFoundHandler);

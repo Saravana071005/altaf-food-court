@@ -43,7 +43,7 @@ function normalizeIncomingOrder(order) {
   if (!order) return order;
   return {
     ...order,
-    orderType: order.orderType || 'DINE_IN',
+    orderType: order.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINING',
     orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
   };
 }
@@ -98,6 +98,13 @@ export function AdminProvider({ children }) {
   const [settings, setSettings] = useState(null);
   const [health, setHealth] = useState(null);
   const [chefAccounts, setChefAccounts] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [customerSummary, setCustomerSummary] = useState({
+    totalCustomers: 0,
+    totalOrders: 0,
+    totalRevenue: 0,
+    repeatCustomers: 0,
+  });
   const [toasts, setToasts] = useState([]);
   const ordersPollInFlightRef = useRef(false);
   const orderMutationEpochRef = useRef(0);
@@ -143,13 +150,14 @@ export function AdminProvider({ children }) {
         return;
       }
 
-      const [prods, cats, ords, tbls, sett, hlth] = await Promise.all([
+      const [prods, cats, ords, tbls, sett, hlth, custData] = await Promise.all([
         apiRequest('/api/products?includeHidden=true'),
         apiRequest('/api/categories'),
         apiRequest('/api/orders'),
         apiRequest('/api/tables'),
         apiRequest('/api/settings'),
         apiRequest('/api/health'),
+        apiRequest('/api/customers').catch(() => null),
       ]);
       setProducts(prods);
       setCategories(cats);
@@ -157,6 +165,17 @@ export function AdminProvider({ children }) {
       setTables(tbls);
       setSettings(sett);
       setHealth(hlth);
+      if (custData) {
+        setCustomers(custData.customers || []);
+        setCustomerSummary(
+          custData.summary || {
+            totalCustomers: 0,
+            totalOrders: 0,
+            totalRevenue: 0,
+            repeatCustomers: 0,
+          }
+        );
+      }
     } catch (err) {
       setApiError(err.message || 'Unable to load restaurant data from shared backend.');
     } finally {
@@ -325,12 +344,29 @@ export function AdminProvider({ children }) {
         })
         .catch(() => {});
 
+    const reloadCustomers = () =>
+      apiRequest('/api/customers')
+        .then((custData) => {
+          if (!mounted || !custData) return;
+          setCustomers(custData.customers || []);
+          setCustomerSummary(
+            custData.summary || {
+              totalCustomers: 0,
+              totalOrders: 0,
+              totalRevenue: 0,
+              repeatCustomers: 0,
+            }
+          );
+        })
+        .catch(() => {});
+
     socket.on('menu:updated', reloadProducts);
     socket.on('categories:updated', reloadCategories);
     socket.on('order:created', handleOrderCreated);
     socket.on('order:updated', handleOrderUpdated);
     socket.on('table:updated', reloadTables);
     socket.on('settings:updated', handleSettingsUpdated);
+    socket.on('customers:updated', reloadCustomers);
 
     let tickCount = 0;
     const pollTimer = window.setInterval(() => {
@@ -349,6 +385,7 @@ export function AdminProvider({ children }) {
       socket.off('order:updated', handleOrderUpdated);
       socket.off('table:updated', reloadTables);
       socket.off('settings:updated', handleSettingsUpdated);
+      socket.off('customers:updated', reloadCustomers);
       socket.disconnect();
       window.clearInterval(pollTimer);
     };
@@ -393,6 +430,13 @@ export function AdminProvider({ children }) {
     setOrders([]);
     setTables([]);
     setChefAccounts([]);
+    setCustomers([]);
+    setCustomerSummary({
+      totalCustomers: 0,
+      totalOrders: 0,
+      totalRevenue: 0,
+      repeatCustomers: 0,
+    });
   }, []);
 
   // Product & Menu Master Control CRUD (Admin only)
@@ -561,6 +605,30 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
+  // Admin-only Customer Directory & Order History
+  const loadCustomers = useCallback(async (search = '') => {
+    const qs = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    const custData = await apiRequest(`/api/customers${qs}`);
+    setCustomers(custData.customers || []);
+    setCustomerSummary(
+      custData.summary || {
+        totalCustomers: 0,
+        totalOrders: 0,
+        totalRevenue: 0,
+        repeatCustomers: 0,
+      }
+    );
+    return custData;
+  }, []);
+
+  const fetchCustomerHistory = useCallback(async (customerId) => {
+    return apiRequest(`/api/customers/${encodeURIComponent(customerId)}/orders`);
+  }, []);
+
+  const fetchAllCustomersHistory = useCallback(async () => {
+    return apiRequest('/api/customers/export-history');
+  }, []);
+
   // Admin-only Staff & Chef Access CRUD
   const loadChefAccounts = useCallback(async () => {
     const list = await apiRequest('/api/auth/chefs');
@@ -629,6 +697,8 @@ export function AdminProvider({ children }) {
       settings,
       health,
       chefAccounts,
+      customers,
+      customerSummary,
       toasts,
       dismissToast,
       showToast,
@@ -649,6 +719,9 @@ export function AdminProvider({ children }) {
       markOrderPaid,
       setTableOccupancy,
       saveSettings,
+      loadCustomers,
+      fetchCustomerHistory,
+      fetchAllCustomersHistory,
       loadChefAccounts,
       createChefAccount,
       updateChefAccount,
@@ -667,6 +740,8 @@ export function AdminProvider({ children }) {
       settings,
       health,
       chefAccounts,
+      customers,
+      customerSummary,
       toasts,
       dismissToast,
       showToast,
@@ -687,6 +762,9 @@ export function AdminProvider({ children }) {
       markOrderPaid,
       setTableOccupancy,
       saveSettings,
+      loadCustomers,
+      fetchCustomerHistory,
+      fetchAllCustomersHistory,
       loadChefAccounts,
       createChefAccount,
       updateChefAccount,

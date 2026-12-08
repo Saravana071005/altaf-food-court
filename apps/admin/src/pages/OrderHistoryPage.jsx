@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { History, Search } from 'lucide-react';
 import { normalizeOrderStatus, ORDER_STATUS } from '../../../../shared/constants/orderStatus.js';
-import { formatCurrency, formatOrderDateTime, formatTableLabel } from '../../../../shared/utils/formatters.js';
+import { formatCurrency, formatOrderDateTime, formatOrderType, formatTableLabel } from '../../../../shared/utils/formatters.js';
 import EmptyState from '../components/EmptyState';
 import { OrderStatusBadge, PaymentStatusBadge } from '../components/StatusBadges';
 import { useAdmin } from '../context/AdminContext';
@@ -32,6 +32,8 @@ export default function OrderHistoryPage() {
           !q ||
           o.orderCode.toLowerCase().includes(q) ||
           formatTableLabel(o.tableNumber, o.orderType).toLowerCase().includes(q) ||
+          (o.customerName && o.customerName.toLowerCase().includes(q)) ||
+          (o.customerMobile && o.customerMobile.includes(q)) ||
           o.items.some((i) => i.productName.toLowerCase().includes(q))
         );
       });
@@ -61,7 +63,8 @@ export default function OrderHistoryPage() {
               <thead>
                 <tr>
                   <th>Order Code</th>
-                  <th>Table</th>
+                  <th>Customer</th>
+                  <th>Table &amp; Type</th>
                   <th>Snapshot Items &amp; Prices</th>
                   <th>Total</th>
                   <th>Payment</th>
@@ -73,7 +76,20 @@ export default function OrderHistoryPage() {
                 {archived.map((ord) => (
                   <tr key={ord._id}>
                     <td><strong>{ord.orderCode}</strong></td>
-                    <td>{formatTableLabel(ord.tableNumber, ord.orderType)}</td>
+                    <td>
+                      {ord.customerName ? (
+                        <div>
+                          <strong style={{ color: 'var(--brand-navy)' }}>{ord.customerName}</strong>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{ord.customerMobile}</div>
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>Walk-In / Legacy</span>
+                      )}
+                    </td>
+                    <td>
+                      <div>{formatTableLabel(ord.tableNumber, ord.orderType)}</div>
+                      <span className="badge badge-silver" style={{ marginTop: 2 }}>{formatOrderType(ord.orderType)}</span>
+                    </td>
                     <td>{ord.items.map((i) => `${i.productName} ×${i.quantity} (${formatCurrency(i.unitPrice)})`).join(', ')}</td>
                     <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
                     <td>

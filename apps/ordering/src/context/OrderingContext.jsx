@@ -316,7 +316,7 @@ export function OrderingProvider({ children }) {
   }, []);
 
   const placeOrder = useCallback(
-    async ({ tableNumber, paymentMethod, customerNote = '' }) => {
+    async ({ tableNumber, paymentMethod, customerNote = '', customerName, customerMobile }) => {
       if (!isValidTableNumber(tableNumber)) {
         throw new Error('Invalid dining session. Please scan your table QR code again.');
       }
@@ -327,6 +327,9 @@ export function OrderingProvider({ children }) {
         method: 'POST',
         body: JSON.stringify({
           tableNumber: Number(tableNumber),
+          orderType: 'DINING',
+          customerName,
+          customerMobile,
           paymentMethod,
           customerNote,
           items: cart.map((i) => ({ product: i.productMongoId, quantity: i.quantity })),

@@ -7,9 +7,14 @@ export function formatCurrency(amount) {
   }).format(numeric);
 }
 
-export function formatTableLabel(tableNumber, orderType = 'DINE_IN') {
-  if (orderType && orderType !== 'DINE_IN') {
-    return orderType === 'TAKEAWAY' ? 'Takeaway' : String(orderType);
+export function formatOrderType(orderType = 'DINING') {
+  if (orderType === 'TAKEAWAY') return 'TAKEAWAY';
+  return 'DINING';
+}
+
+export function formatTableLabel(tableNumber, orderType = 'DINING') {
+  if (orderType === 'TAKEAWAY') {
+    return 'Takeaway';
   }
   const n = Number(tableNumber);
   if (!Number.isInteger(n) || n < 1) {
@@ -18,9 +23,9 @@ export function formatTableLabel(tableNumber, orderType = 'DINE_IN') {
   return `Table ${String(n).padStart(2, '0')}`;
 }
 
-export function formatTableNoBadge(tableNumber, orderType = 'DINE_IN') {
-  if (orderType && orderType !== 'DINE_IN') {
-    return orderType === 'TAKEAWAY' ? 'TAKEAWAY' : String(orderType).toUpperCase();
+export function formatTableNoBadge(tableNumber, orderType = 'DINING') {
+  if (orderType === 'TAKEAWAY') {
+    return 'TAKEAWAY';
   }
   const n = Number(tableNumber);
   if (!Number.isInteger(n) || n < 1) {
@@ -40,6 +45,17 @@ export function formatOrderTime(isoString) {
   });
 }
 
+export function formatOrderDate(isoString) {
+  if (!isoString) return '—';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export function formatOrderDateTime(isoString) {
   if (!isoString) return '';
   const date = new Date(isoString);
@@ -47,6 +63,7 @@ export function formatOrderDateTime(isoString) {
   return date.toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,

@@ -19,6 +19,7 @@ import { PAYMENT_STATUS } from '../../../../shared/constants/payment.js';
 import {
   formatCurrency,
   formatOrderTime,
+  formatOrderType,
   formatRelativeTime,
   formatTableNoBadge,
 } from '../../../../shared/utils/formatters.js';
@@ -50,7 +51,7 @@ export default function LiveOrdersPage() {
     () =>
       orders.map((order) => ({
         ...order,
-        orderType: order.orderType || 'DINE_IN',
+        orderType: order.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINING',
         orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
       })),
     [orders]
@@ -87,6 +88,9 @@ export default function LiveOrdersPage() {
         !q ||
         order.orderCode.toLowerCase().includes(q) ||
         formatTableNoBadge(order.tableNumber, order.orderType).toLowerCase().includes(q) ||
+        (q &&
+          (order.customerName?.toLowerCase().includes(q) ||
+            order.customerMobile?.toLowerCase().includes(q))) ||
         order.items.some((i) => i.productName.toLowerCase().includes(q));
       return matchStatus && matchTable && matchQ;
     });
@@ -203,15 +207,19 @@ export default function LiveOrdersPage() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      <strong style={{ fontSize: '1.15rem', color: 'var(--color-burgundy-dark)' }}>
+                      <strong style={{ fontSize: '1.15rem', color: 'var(--brand-navy)' }}>
                         ORDER {order.orderCode}
                       </strong>
                       <span className="badge badge-navy" style={{ fontWeight: 800 }}>
                         {formatTableNoBadge(order.tableNumber, order.orderType)}
                       </span>
+                      <span className="badge badge-silver">{formatOrderType(order.orderType)}</span>
                     </div>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--color-muted)', marginTop: 2 }}>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                       {formatOrderTime(order.createdAt)} ({formatRelativeTime(order.createdAt)})
+                      {order.customerName ? (
+                        <span> • <strong style={{ color: 'var(--brand-navy)' }}>{order.customerName}</strong> ({order.customerMobile})</span>
+                      ) : null}
                     </div>
                   </div>
                   <OrderStatusBadge status={order.orderStatus} paymentStatus={order.paymentStatus} />

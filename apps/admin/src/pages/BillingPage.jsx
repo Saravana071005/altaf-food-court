@@ -142,12 +142,17 @@ export default function BillingPage() {
                     <tr key={ord._id}>
                       <td>
                         <strong>{ord.orderCode}</strong>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--color-muted)' }}>{formatOrderDateTime(ord.createdAt)}</div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{formatOrderDateTime(ord.createdAt)}</div>
+                        {ord.customerName ? (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--brand-navy)', fontWeight: 600 }}>
+                            {ord.customerName} • {ord.customerMobile}
+                          </div>
+                        ) : null}
                       </td>
-                      <td>{formatTableLabel(ord.tableNumber)}</td>
+                      <td>{formatTableLabel(ord.tableNumber, ord.orderType)}</td>
                       <td style={{ maxWidth: 240 }}>{ord.items.map((i) => `${i.productName} ×${i.quantity}`).join(', ')}</td>
                       <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
-                      <td><span className="badge badge-gold">{ord.paymentMethod}</span></td>
+                      <td><span className="badge badge-silver">{ord.paymentMethod}</span></td>
                       <td><PaymentStatusBadge status={ord.paymentStatus} /></td>
                       <td><OrderStatusBadge status={ord.orderStatus} paymentStatus={ord.paymentStatus} /></td>
                       <td style={{ textAlign: 'right' }}>
@@ -193,6 +198,12 @@ export default function BillingPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}><span>Order:</span><strong>{billOrder.orderCode}</strong></div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}><span>Table:</span><strong>{formatTableLabel(billOrder.tableNumber, billOrder.orderType)}</strong></div>
+              {billOrder.customerName ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}>
+                  <span>Customer:</span>
+                  <strong>{billOrder.customerName} ({billOrder.customerMobile})</strong>
+                </div>
+              ) : null}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 10 }}><span>Date:</span><span>{formatOrderDateTime(billOrder.createdAt)}</span></div>
               <div style={{ borderTop: '1px dashed #ccc', borderBottom: '1px dashed #ccc', padding: '0.6rem 0', marginBottom: '0.75rem' }}>
                 {billOrder.items.map((item, idx) => (

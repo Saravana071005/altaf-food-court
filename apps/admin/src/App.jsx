@@ -18,6 +18,7 @@ import TableManagementPage from './pages/TableManagementPage';
 import QrCodesPage from './pages/QrCodesPage';
 import BillingPage from './pages/BillingPage';
 import OrderHistoryPage from './pages/OrderHistoryPage';
+import CustomersPage from './pages/CustomersPage';
 import SettingsPage from './pages/SettingsPage';
 
 function RequireRole({ allowedRoles, children }) {
@@ -160,6 +161,14 @@ function AdminRoutesShell() {
             element={
               <RequireRole allowedRoles={['ADMIN']}>
                 <OrderHistoryPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="customers"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <CustomersPage />
               </RequireRole>
             }
           />

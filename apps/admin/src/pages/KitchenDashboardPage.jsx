@@ -31,7 +31,7 @@ export default function KitchenDashboardPage() {
       orders
         .map((order) => ({
           ...order,
-          orderType: order.orderType || 'DINE_IN',
+          orderType: order.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINING',
           orderStatus: normalizeOrderStatus(order.orderStatus, order.paymentStatus),
         }))
         .filter((o) => CHEF_VISIBLE_STATUSES.includes(o.orderStatus)),

@@ -19,6 +19,7 @@ import { PAYMENT_METHODS, PAYMENT_STATUS } from '../../../../shared/constants/pa
 import {
   formatCurrency,
   formatOrderDateTime,
+  formatOrderType,
   formatTableNoBadge,
   resolveImageUrl,
 } from '../../../../shared/utils/formatters.js';
@@ -281,6 +282,7 @@ export default function OrderSuccessPage() {
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', justifyContent: 'center', marginBottom: '1.15rem' }}>
+            <span className="badge badge-silver">{formatOrderType(order.orderType)}</span>
             <span className="badge badge-navy">
               {order.paymentMethod === PAYMENT_METHODS.CASH ? <Banknote size={13} /> : <QrCode size={13} />}
               {order.paymentMethod}
@@ -341,6 +343,12 @@ export default function OrderSuccessPage() {
             <h2 style={{ margin: '0 0 0.7rem', fontFamily: 'var(--font-heading)', fontSize: '1.12rem', color: 'var(--brand-navy)' }}>
               Ordered Items
             </h2>
+            {order.customerName ? (
+              <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '0.55rem' }}>
+                Guest: <strong style={{ color: 'var(--brand-navy)' }}>{order.customerName}</strong>
+                {order.customerMobile ? ` (${order.customerMobile})` : ''}
+              </div>
+            ) : null}
             {order.items.map((i, idx) => (
               <div key={`${i.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', marginBottom: 4, color: 'var(--text-primary)' }}>
                 <span>{i.productName} × {i.quantity} ({formatCurrency(i.unitPrice)} each)</span>
@@ -352,8 +360,16 @@ export default function OrderSuccessPage() {
                 <strong style={{ color: 'var(--brand-navy)' }}>Note:</strong> {order.customerNote}
               </div>
             ) : null}
+            <div className="summary-line" style={{ marginTop: 8, borderTop: '1px solid var(--border-default)' }}>
+              <span>Subtotal</span>
+              <span>{formatCurrency(order.subtotalAmount ?? order.totalAmount)}</span>
+            </div>
+            <div className="summary-line">
+              <span>Charges / Tax</span>
+              <span>{formatCurrency(order.taxAmount || 0)}</span>
+            </div>
             <div className="summary-line summary-line--total">
-              <span>Total Amount</span>
+              <span>Final Bill Amount</span>
               <span>{formatCurrency(order.totalAmount)}</span>
             </div>
           </div>
