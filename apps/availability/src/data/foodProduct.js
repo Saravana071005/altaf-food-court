@@ -15,22 +15,23 @@ export const FRAME_COUNT = 118;
 export const MAX_FRAME_INDEX = FRAME_COUNT - 1; // 117
 
 export const SEQUENCE_CONFIG = {
-  basePath: '/frames/transformation',
-  manifestUrl: '/frames/transformation/manifest.json',
+  basePath: '/frames/enhanced_4k_frames',
+  manifestUrl: '/frames/enhanced_4k_frames/manifest.json',
   frameCount: FRAME_COUNT,
   maxFrameIndex: MAX_FRAME_INDEX,
-  width: 1920,
-  height: 1080,
-  fallbackImage: fallbackBowlImage,
-  // First-load essential stride ensures frame 0, key checkpoints, and frame 118 decode cleanly before dismissing loader
-  essentialStride: 8,
-  desktopBatchSize: 5,
-  mobileBatchSize: 3,
+  width: 3840,
+  height: 2160,
+  fallbackImage: '/frames/enhanced_4k_frames/frame-118.png',
+  secondaryFallbackImage: fallbackBowlImage,
+  // First-load essential stride ensures frame 001, key checkpoints, and frame 118 decode cleanly before dismissing loader
+  essentialStride: 10,
+  desktopBatchSize: 3,
+  mobileBatchSize: 2,
 };
 
 export function buildFrameUrl(index) {
   const num = String(index + 1).padStart(3, '0');
-  return `${SEQUENCE_CONFIG.basePath}/ezgif-frame-${num}.jpg`;
+  return `${SEQUENCE_CONFIG.basePath}/frame-${num}.png`;
 }
 
 export function getFrameIndexFromProgress(scrollProgress) {
