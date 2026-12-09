@@ -24,7 +24,10 @@ function matchesStatus(product, filter) {
   return true;
 }
 
-export default function FoodAvailabilitySection() {
+export default function FoodAvailabilitySection({
+  selectedCategorySlug: controlledCategorySlug,
+  onSelectCategorySlug,
+} = {}) {
   const {
     products,
     categories,
@@ -37,7 +40,15 @@ export default function FoodAvailabilitySection() {
   } = useAvailability();
 
   const [query, setQuery] = useState('');
-  const [selectedCategorySlug, setSelectedCategorySlug] = useState('');
+  const [internalCategorySlug, setInternalCategorySlug] = useState('');
+  const selectedCategorySlug =
+    controlledCategorySlug !== undefined ? controlledCategorySlug : internalCategorySlug;
+  const setSelectedCategorySlug = (slug) => {
+    setInternalCategorySlug(slug);
+    if (typeof onSelectCategorySlug === 'function') {
+      onSelectCategorySlug(slug);
+    }
+  };
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedProduct, setSelectedProduct] = useState(null);
 

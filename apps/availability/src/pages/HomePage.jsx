@@ -1,79 +1,15 @@
-import React from 'react';
-import { ArrowUpRight, Star } from 'lucide-react';
-import { resolveImageUrl } from '../../../../shared/utils/formatters.js';
-import { API_BASE_URL } from '../api/client';
+import React, { useState } from 'react';
 import heroDish from '../assets/hero-dish.webp';
 import ContactSection from '../components/ContactSection';
 import FoodAvailabilitySection from '../components/FoodAvailabilitySection';
 import GoogleReviewsSection from '../components/GoogleReviewsSection';
+import GoogleReviewsSummary from '../components/GoogleReviewsSummary';
 import MapsLink from '../components/MapsLink';
-import { SECTION_IDS, SITE } from '../config/site';
-import { useAvailability } from '../context/AvailabilityContext';
-import { isOutOfStock } from '../lib/menu';
+import { SECTION_IDS } from '../config/site';
 import { scrollToSection } from '../lib/scroll';
 
-function HeroReviewsBadge({ thumbs }) {
-  const reviews = SITE.googleReviews;
-
-  const handleScrollToReviews = (e) => {
-    e.preventDefault();
-    scrollToSection(SECTION_IDS.REVIEWS);
-  };
-
-  return (
-    <div className="hero-reviews">
-      {thumbs.length > 0 ? (
-        <div className="hero-reviews__thumbs" aria-hidden="true">
-          {thumbs.map((src) => (
-            <img key={src} src={src} alt="" loading="lazy" />
-          ))}
-        </div>
-      ) : null}
-
-      <div>
-        <div className="hero-reviews__title">Google Reviews</div>
-        {reviews?.rating ? (
-          <a
-            href={`#${SECTION_IDS.REVIEWS}`}
-            onClick={handleScrollToReviews}
-            className="hero-reviews__score"
-          >
-            <Star
-              size={15}
-              fill="currentColor"
-              strokeWidth={0}
-              className="hero-reviews__star"
-            />
-            <strong>{reviews.rating}</strong>
-            {reviews.count ? <span>({reviews.count} Review)</span> : null}
-          </a>
-        ) : (
-          <a
-            href={`#${SECTION_IDS.REVIEWS}`}
-            onClick={handleScrollToReviews}
-            className="hero-reviews__link"
-          >
-            <Star
-              size={14}
-              fill="currentColor"
-              strokeWidth={0}
-              className="hero-reviews__star"
-            />
-            Read verified reviews <ArrowUpRight size={14} />
-          </a>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function HomePage() {
-  const { products } = useAvailability();
-
-  const thumbs = products
-    .filter((p) => p.imageUrl && !isOutOfStock(p))
-    .slice(0, 3)
-    .map((p) => resolveImageUrl(p.imageUrl, API_BASE_URL));
+  const [selectedCategorySlug, setSelectedCategorySlug] = useState('');
 
   return (
     <>
@@ -104,7 +40,9 @@ export default function HomePage() {
               <MapsLink className="hero__maps" />
             </div>
 
-            <HeroReviewsBadge thumbs={thumbs} />
+            <div className="hero-reviews">
+              <GoogleReviewsSummary />
+            </div>
           </div>
 
           <div className="hero__visual" aria-hidden="true">
@@ -125,14 +63,17 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* SECTION 2 — GOOGLE REVIEWS */}
+      {/* SECTION 2 — FOOD PRODUCT AVAILABILITY */}
+      <FoodAvailabilitySection
+        selectedCategorySlug={selectedCategorySlug}
+        onSelectCategorySlug={setSelectedCategorySlug}
+      />
+
+      {/* SECTION 3 — COMPACT FRESH FOOD CATEGORIES & CONTACT DETAILS */}
+      <ContactSection onSelectCategory={setSelectedCategorySlug} />
+
+      {/* SECTION 4 — COMPACT GOOGLE REVIEWS AT BOTTOM */}
       <GoogleReviewsSection />
-
-      {/* SECTION 3 — FOOD PRODUCT AVAILABILITY */}
-      <FoodAvailabilitySection />
-
-      {/* SECTION 4 — CONTACT DETAILS */}
-      <ContactSection />
     </>
   );
 }
