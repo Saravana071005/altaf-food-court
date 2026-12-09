@@ -5,21 +5,29 @@ import { API_BASE_URL } from '../api/client';
 import { getCategory, getDisplayPrice, isOutOfStock } from '../lib/menu';
 import StatusBadge, { DietMark } from './StatusBadge';
 
-export default function ProductCard({ product }) {
+export default function ProductCard({ product, onSelect }) {
   const out = isOutOfStock(product);
   const { name: categoryName } = getCategory(product);
   const { price, originalPrice, offerLabel } = getDisplayPrice(product);
 
+  const handleClick = (e) => {
+    if (typeof onSelect === 'function') {
+      e.preventDefault();
+      onSelect(product);
+    }
+  };
+
   return (
     <Link
       to={`/menu/${encodeURIComponent(product._id)}`}
+      onClick={handleClick}
       className={`dish-card ${out ? 'dish-card--out' : ''}`}
-      aria-label={`${product.productName}${out ? ' — out of stock' : ''}`}
+      aria-label={`${product.productName}${out ? ' — Not Available' : ' — Available'}`}
     >
       <div className="dish-card__media">
         <img
           src={resolveImageUrl(product.imageUrl, API_BASE_URL)}
-          alt=""
+          alt={product.productName}
           loading="lazy"
           decoding="async"
           className="dish-card__img"

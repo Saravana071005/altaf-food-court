@@ -1,27 +1,59 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { BRAND } from '../../../../shared/constants/brand.js';
 import officialLogo from '../../../../shared/assets/althaf-logo.jpg';
-import { NAV_LINKS, SITE } from '../config/site';
+import { NAV_LINKS, SECTION_IDS, SITE } from '../config/site';
 import { useAvailability } from '../context/AvailabilityContext';
-import { getVerifiedStoreField, telHref } from '../lib/menu';
+import { telHref } from '../lib/menu';
+import { scrollToSection } from '../lib/scroll';
 import MapsLink from './MapsLink';
 
 export default function SiteFooter() {
   const { restaurant } = useAvailability();
-  const phone = getVerifiedStoreField(restaurant, 'phone');
-  const hours = getVerifiedStoreField(restaurant, 'openingHours');
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+
+  const phone = String(restaurant?.phone || '').trim() || BRAND.defaultPhone;
+  const hours = String(restaurant?.openingHours || '').trim() || BRAND.defaultHours;
+
+  const handleFooterNav = (event, sectionId) => {
+    event.preventDefault();
+    if (pathname === '/') {
+      scrollToSection(sectionId);
+    } else {
+      navigate(`/#${sectionId}`);
+    }
+  };
 
   return (
     <footer className="site-footer">
       <div className="site-container site-footer__inner">
-        <div className="site-footer__brand">
-          <img src={officialLogo} alt={SITE.name} className="site-logo site-logo--footer" width="385" height="380" />
-          <p className="site-footer__tag">Fresh Food. Authentic Flavours. Unforgettable Moments.</p>
-        </div>
+        <a
+          href={`#${SECTION_IDS.HOME}`}
+          onClick={(e) => handleFooterNav(e, SECTION_IDS.HOME)}
+          className="site-footer__brand"
+        >
+          <img
+            src={officialLogo}
+            alt={SITE.name}
+            className="site-logo site-logo--footer"
+            width="385"
+            height="380"
+          />
+          <p className="site-footer__tag">
+            Fresh Food. Authentic Flavours. Unforgettable Moments.
+          </p>
+        </a>
 
-        <nav className="site-footer__nav" aria-label="Footer">
+        <nav className="site-footer__nav" aria-label="Footer navigation">
           {NAV_LINKS.map((l) => (
-            <Link key={l.to} to={l.to}>{l.label}</Link>
+            <a
+              key={l.key}
+              href={`#${l.id}`}
+              onClick={(e) => handleFooterNav(e, l.id)}
+            >
+              {l.label}
+            </a>
           ))}
         </nav>
 

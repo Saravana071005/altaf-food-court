@@ -3,8 +3,8 @@ import { BRAND } from '../../../../shared/constants/brand.js';
 
 export const STATUS_META = {
   [AVAILABILITY.AVAILABLE]: { label: 'Available', tone: 'available' },
-  [AVAILABILITY.LIMITED]: { label: 'Limited stock', tone: 'limited' },
-  [AVAILABILITY.UNAVAILABLE]: { label: 'Out of stock', tone: 'unavailable' },
+  [AVAILABILITY.LIMITED]: { label: 'Limited Stock', tone: 'limited' },
+  [AVAILABILITY.UNAVAILABLE]: { label: 'Not Available', tone: 'unavailable' },
 };
 
 export function getStatusMeta(availability) {

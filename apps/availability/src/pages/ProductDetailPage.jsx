@@ -48,7 +48,7 @@ export default function ProductDetailPage() {
             {status === 'error' ? (
               <button type="button" className="btn-solid" onClick={refresh}>Try again</button>
             ) : null}
-            <Link to="/menu" className="btn-outline">Back to menu</Link>
+            <Link to="/#availability" className="btn-outline">Back to menu</Link>
           </div>
         </div>
       </div>
@@ -66,7 +66,7 @@ export default function ProductDetailPage() {
   return (
     <>
       <div className="site-container detail">
-        <Link to="/menu" className="back-link">
+        <Link to="/#availability" className="back-link">
           <ArrowLeft size={16} /> Back to menu
         </Link>
 

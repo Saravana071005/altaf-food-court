@@ -16,9 +16,18 @@ export const SITE = {
   googleMapsUrl: 'https://maps.app.goo.gl/2Q2ZkMKRxxRxy9uc8',
 
   /**
-   * Google review rating shown on the homepage, e.g. { rating: 4.8, count: '1.2k' }.
-   * Leave as null until the owner supplies the real figures — the homepage then
-   * shows a "Read our Google reviews" link instead of numbers.
+   * Official Instagram profile URL.
+   * Keep null (renders an owner-setup placeholder) until the owner supplies
+   * the verified Instagram handle or URL (or sets VITE_INSTAGRAM_URL).
+   */
+  instagramUrl: (import.meta.env.VITE_INSTAGRAM_URL || '').trim() || null,
+  instagramHandle: (import.meta.env.VITE_INSTAGRAM_HANDLE || '').trim() || null,
+
+  /**
+   * Verified Google review data shown on the homepage, e.g.
+   * { rating: 4.8, count: '1.2k', reviews: [{ author, rating, text, relativeTime }] }.
+   * Leave as null until a verified review source / owner data is supplied —
+   * never fabricate ratings, review counts, or testimonials.
    */
   googleReviews: null,
 
@@ -26,9 +35,16 @@ export const SITE = {
   pollIntervalMs: 30000,
 };
 
+export const SECTION_IDS = {
+  HOME: 'home',
+  REVIEWS: 'google-reviews',
+  AVAILABILITY: 'availability',
+  CONTACT: 'contact',
+};
+
 export const NAV_LINKS = [
-  { to: '/', label: 'Home', end: true },
-  { to: '/about', label: 'About Us' },
-  { to: '/menu', label: 'Menu' },
-  { to: '/visit', label: 'Contact' },
+  { id: SECTION_IDS.HOME, label: 'Home', key: 'home' },
+  { id: SECTION_IDS.REVIEWS, label: 'About Us', key: 'about' },
+  { id: SECTION_IDS.AVAILABILITY, label: 'Menu', key: 'menu' },
+  { id: SECTION_IDS.CONTACT, label: 'Contact', key: 'contact' },
 ];
