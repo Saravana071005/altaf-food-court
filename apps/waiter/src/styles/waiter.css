@@ -441,18 +441,87 @@ body {
   color: var(--text-secondary);
 }
 
-/* QR Scanner Box */
+/* QR Scanner Box & Live Mobile Video Preview */
 .scanner-frame-box {
+  position: relative;
   width: 100%;
-  max-width: 400px;
+  max-width: 420px;
   margin: 0 auto;
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 2px solid var(--brand-silver);
   background: #0f172a;
-  min-height: 220px;
-  display: grid;
-  place-items: center;
+  min-height: 270px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scanner-reader-host {
+  width: 100%;
+  min-height: 270px;
+  position: relative;
+  background: #0f172a;
+}
+
+.scanner-reader-host--hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+#altaf-waiter-qr-reader video {
+  width: 100% !important;
+  height: 280px !important;
+  object-fit: cover !important;
+  display: block !important;
+  background: #0f172a;
+}
+
+.scanner-reticle-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scanner-reticle-box {
+  width: 66%;
+  max-width: 220px;
+  aspect-ratio: 1;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.28);
+}
+
+.scanner-live-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(21, 128, 61, 0.92);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.scanner-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #86efac;
 }
 
 /* Tables Grid (1 crisp full-width card col on phones 320-479px, 2 cols on 480px+, 3 cols on tablet/desktop) */

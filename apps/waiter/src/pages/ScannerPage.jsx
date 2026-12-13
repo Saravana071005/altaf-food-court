@@ -157,7 +157,7 @@ export default function ScannerPage() {
 
       {showScanner ? (
         <section style={{ marginBottom: '1rem' }}>
-          <QrScannerPanel autoStart={false} />
+          <QrScannerPanel autoStart={false} onClose={() => setShowScanner(false)} />
         </section>
       ) : null}
 
