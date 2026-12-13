@@ -1,9 +1,15 @@
-import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { withMongoTransaction } from '../config/db.js';
-import { User } from '../models/User.js';
+import {
+  findUserByLoginId,
+  hashUserPassword,
+  normalizeUserIdKey,
+  User,
+  verifyUserPassword,
+} from '../models/User.js';
+import { Table } from '../models/Table.js';
 import { TableAssignment } from '../models/TableAssignment.js';
 import { recordAuditLog } from '../services/auditService.js';
 import { emitRoleEvent } from '../services/socketService.js';
@@ -64,8 +70,8 @@ export const initializeOwnerSetup = asyncHandler(async (req, res) => {
     }
   }
 
-  const adminHash = await bcrypt.hash(cleanAdminPass, 10);
-  const chefHash = cleanChefId && cleanChefPass ? await bcrypt.hash(cleanChefPass, 10) : '';
+  const adminHash = await hashUserPassword(cleanAdminPass);
+  const chefHash = cleanChefId && cleanChefPass ? await hashUserPassword(cleanChefPass) : '';
 
   const { adminDoc, chefDoc } = await withMongoTransaction(async (session) => {
     const opts = session ? { session } : {};
@@ -143,18 +149,18 @@ export const initializeOwnerSetup = asyncHandler(async (req, res) => {
 });
 
 export const login = asyncHandler(async (req, res) => {
-  const { adminId, username, password, expectedRole } = req.body || {};
-  const loginId = String(adminId || username || '').trim();
+  const { adminId, waiterId, chefId, username, password, expectedRole } = req.body || {};
+  const loginId = String(adminId || waiterId || chefId || username || '').trim();
   if (!loginId || !password) {
     return sendError(res, 'User ID and password are required.', 400);
   }
 
-  const user = await User.findOne({ adminId: loginId }).lean();
+  const user = await findUserByLoginId(loginId, { lean: true });
   if (!user) {
     return sendError(res, 'Invalid ID or password.', 401);
   }
 
-  const validPassword = await bcrypt.compare(String(password), user.passwordHash);
+  const validPassword = await verifyUserPassword(String(password), user.passwordHash);
   if (!validPassword) {
     return sendError(res, 'Invalid ID or password.', 401);
   }
@@ -173,6 +179,12 @@ export const login = asyncHandler(async (req, res) => {
         403
       );
     }
+  }
+
+  // Lazily populate normalizedId on legacy records without altering displayed adminId
+  const expectedNorm = normalizeUserIdKey(user.adminId);
+  if (user.normalizedId !== expectedNorm) {
+    User.updateOne({ _id: user._id }, { $set: { normalizedId: expectedNorm } }).catch(() => {});
   }
 
   const token = jwt.sign(
@@ -218,12 +230,12 @@ export const changeOwnPassword = asyncHandler(async (req, res) => {
     return sendError(res, 'Account not found.', 404);
   }
 
-  const matches = await bcrypt.compare(String(currentPassword), user.passwordHash);
+  const matches = await verifyUserPassword(String(currentPassword), user.passwordHash);
   if (!matches) {
     return sendError(res, 'Current password is incorrect.', 401);
   }
 
-  user.passwordHash = await bcrypt.hash(String(newPassword), 10);
+  user.passwordHash = await hashUserPassword(String(newPassword));
   await user.save();
 
   await recordAuditLog({
@@ -258,14 +270,15 @@ export const createChefAccount = asyncHandler(async (req, res) => {
     return sendError(res, 'Chef password must be at least 6 characters.', 400);
   }
 
-  const existing = await User.findOne({ adminId: cleanId }).select('_id').lean();
+  const existing = await findUserByLoginId(cleanId, { select: '_id adminId', lean: true });
   if (existing) {
-    return sendError(res, `User ID "${cleanId}" is already in use.`, 409);
+    return sendError(res, `User ID "${cleanId}" is already in use (${existing.adminId}).`, 409);
   }
 
-  const passwordHash = await bcrypt.hash(rawPass, 10);
+  const passwordHash = await hashUserPassword(rawPass);
   const created = await User.create({
     adminId: cleanId,
+    normalizedId: normalizeUserIdKey(cleanId),
     name: cleanName,
     role: 'CHEF',
     passwordHash,
@@ -311,7 +324,7 @@ export const updateChefAccount = asyncHandler(async (req, res) => {
     if (String(password).length < 6) {
       return sendError(res, 'New Chef password must be at least 6 characters.', 400);
     }
-    target.passwordHash = await bcrypt.hash(String(password), 10);
+    target.passwordHash = await hashUserPassword(String(password));
   }
 
   await target.save();
@@ -396,14 +409,15 @@ export const createWaiterAccount = asyncHandler(async (req, res) => {
     return sendError(res, 'Waiter password must be at least 6 characters.', 400);
   }
 
-  const existing = await User.findOne({ adminId: cleanId }).select('_id').lean();
+  const existing = await findUserByLoginId(cleanId, { select: '_id adminId', lean: true });
   if (existing) {
-    return sendError(res, `User ID "${cleanId}" is already in use.`, 409);
+    return sendError(res, `Waiter ID "${cleanId}" is already in use (${existing.adminId}).`, 409);
   }
 
-  const passwordHash = await bcrypt.hash(rawPass, 10);
+  const passwordHash = await hashUserPassword(rawPass);
   const created = await User.create({
     adminId: cleanId,
+    normalizedId: normalizeUserIdKey(cleanId),
     name: cleanName,
     role: 'WAITER',
     passwordHash,
@@ -440,7 +454,26 @@ export const updateWaiterAccount = asyncHandler(async (req, res) => {
     return sendError(res, 'Waiter account not found.', 404);
   }
 
-  const { name, password, isActive } = req.body || {};
+  const { adminId, waiterId, name, password, isActive } = req.body || {};
+  const nextWaiterIdRaw = waiterId !== undefined ? waiterId : adminId;
+  if (nextWaiterIdRaw !== undefined) {
+    const cleanNextId = String(nextWaiterIdRaw || '').trim();
+    if (cleanNextId.length < 3) {
+      return sendError(res, 'Waiter ID must be at least 3 characters.', 400);
+    }
+    if (normalizeUserIdKey(cleanNextId) !== normalizeUserIdKey(target.adminId)) {
+      const collision = await findUserByLoginId(cleanNextId, { select: '_id adminId', lean: true });
+      if (collision && String(collision._id) !== String(target._id)) {
+        return sendError(
+          res,
+          `Waiter ID "${cleanNextId}" is already in use (${collision.adminId}).`,
+          409
+        );
+      }
+    }
+    target.adminId = cleanNextId;
+    target.normalizedId = normalizeUserIdKey(cleanNextId);
+  }
   if (name !== undefined && String(name).trim()) {
     target.name = String(name).trim();
   }
@@ -451,10 +484,22 @@ export const updateWaiterAccount = asyncHandler(async (req, res) => {
     if (String(password).length < 6) {
       return sendError(res, 'New Waiter password must be at least 6 characters.', 400);
     }
-    target.passwordHash = await bcrypt.hash(String(password), 10);
+    target.passwordHash = await hashUserPassword(String(password));
   }
 
   await target.save();
+
+  // Keep denormalized waiter display fields on Tables & TableAssignments synchronized if name/ID changed
+  await Promise.all([
+    TableAssignment.updateMany(
+      { waiter: target._id, status: 'ACTIVE' },
+      { $set: { waiterId: target.adminId, waiterName: target.name } }
+    ),
+    Table.updateMany(
+      { assignedWaiter: target._id },
+      { $set: { assignedWaiterId: target.adminId, assignedWaiterName: target.name } }
+    ),
+  ]);
 
   await recordAuditLog({
     actor: req.user,

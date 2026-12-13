@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, KeyRound, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, KeyRound, ShieldCheck } from 'lucide-react';
 import BrandLogo from '../../../../shared/components/BrandLogo.jsx';
 import { useWaiter } from '../context/WaiterContext';
 
@@ -12,6 +12,7 @@ export default function LoginPage() {
 
   const [waiterId, setWaiterId] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -34,7 +35,15 @@ export default function LoginPage() {
       await login(waiterId.trim(), password);
       navigate(fromPath, { replace: true });
     } catch (err) {
-      setError(err.message || 'Sign-in failed. Verify your Waiter credentials.');
+      if (err?.status === 401) {
+        setError('Invalid ID or password.');
+      } else if (err?.status === 403) {
+        setError(err.message || 'Account disabled or not authorized for Waiter access.');
+      } else if (err?.status >= 500) {
+        setError(err.message || 'Server or database error. Please retry shortly.');
+      } else {
+        setError(err.message || 'Sign-in failed. Verify your Waiter credentials.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -120,15 +129,26 @@ export default function LoginPage() {
             >
               Password
             </label>
-            <input
-              id="waiterPassword"
-              type="password"
-              className="input-field"
-              placeholder="Enter password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-            />
+            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+              <input
+                id="waiterPassword"
+                type={showPassword ? 'text' : 'password'}
+                className="input-field"
+                placeholder="Enter password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="btn btn-outline"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((s) => !s)}
+                style={{ padding: '0.58rem 0.65rem', flexShrink: 0 }}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
           </div>
 
           <button type="submit" className="btn btn-primary" disabled={submitting}>

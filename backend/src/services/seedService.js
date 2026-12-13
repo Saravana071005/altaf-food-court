@@ -10,7 +10,7 @@ import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { Setting } from '../models/Setting.js';
 import { Table } from '../models/Table.js';
-import { User } from '../models/User.js';
+import { findUserByLoginId, hashUserPassword, User } from '../models/User.js';
 import {
   ensureTableHasCustomerQr,
   ensureTableHasWaiterQr,
@@ -69,9 +69,9 @@ const SEED_PRODUCTS = [
 export async function seedInitialDatabase() {
   // 1. Initialize Admin & Chef accounts from backend env ONLY if absent in MongoDB (never overwrite existing passwords)
   if (env.adminUsername && env.adminPassword) {
-    const existingAdmin = await User.findOne({ adminId: env.adminUsername }).select('_id').lean();
+    const existingAdmin = await findUserByLoginId(env.adminUsername, { select: '_id', lean: true });
     if (!existingAdmin) {
-      const passwordHash = await bcrypt.hash(env.adminPassword, 10);
+      const passwordHash = await hashUserPassword(env.adminPassword);
       await User.create({
         adminId: env.adminUsername,
         name: 'Altaf Owner Admin',
@@ -84,9 +84,9 @@ export async function seedInitialDatabase() {
   }
 
   if (env.chefUsername && env.chefPassword) {
-    const existingChef = await User.findOne({ adminId: env.chefUsername }).select('_id').lean();
+    const existingChef = await findUserByLoginId(env.chefUsername, { select: '_id', lean: true });
     if (!existingChef) {
-      const passwordHash = await bcrypt.hash(env.chefPassword, 10);
+      const passwordHash = await hashUserPassword(env.chefPassword);
       await User.create({
         adminId: env.chefUsername,
         name: 'Altaf Kitchen Chef',
@@ -99,9 +99,9 @@ export async function seedInitialDatabase() {
   }
 
   if (env.waiterUsername && env.waiterPassword) {
-    const existingWaiter = await User.findOne({ adminId: env.waiterUsername }).select('_id').lean();
+    const existingWaiter = await findUserByLoginId(env.waiterUsername, { select: '_id', lean: true });
     if (!existingWaiter) {
-      const passwordHash = await bcrypt.hash(env.waiterPassword, 10);
+      const passwordHash = await hashUserPassword(env.waiterPassword);
       await User.create({
         adminId: env.waiterUsername,
         name: 'Floor Waiter',
