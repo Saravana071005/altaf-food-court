@@ -24,6 +24,7 @@ import {
   validateCustomerName,
 } from '../../../../shared/utils/phoneValidation.js';
 import { API_BASE_URL } from '../api/client';
+import CouponSection from '../components/CouponSection';
 import CustomerLayout from '../components/CustomerLayout';
 import QrCodeDisplay from '../components/QrCodeDisplay';
 import { useOrdering } from '../context/OrderingContext';
@@ -35,6 +36,9 @@ export default function CheckoutPage() {
     settings,
     getCartForTable,
     getCompiledTableNote,
+    getPricingSummaryForTable,
+    applyCouponForTable,
+    removeCouponForTable,
     placeOrder,
     showToast,
   } = useOrdering();
@@ -43,6 +47,8 @@ export default function CheckoutPage() {
   const [checkoutStep, setCheckoutStep] = useState('details');
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
+  const [orderUpdatesConsent, setOrderUpdatesConsent] = useState(true);
+  const [marketingConsent, setMarketingConsent] = useState(false);
   const [detailsAttempted, setDetailsAttempted] = useState(false);
 
   const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS.CASH);
@@ -57,10 +63,30 @@ export default function CheckoutPage() {
     [activeTable, getCartForTable]
   );
 
-  const totalItems = cartItems.reduce((s, i) => s + i.quantity, 0);
-  const subtotalAmount = cartItems.reduce((s, i) => s + i.subtotal, 0);
-  const taxAmount = 0;
-  const totalAmount = subtotalAmount + taxAmount;
+  const pricing = useMemo(
+    () =>
+      activeTable
+        ? getPricingSummaryForTable(activeTable)
+        : {
+            totalItems: 0,
+            originalSubtotalAmount: 0,
+            productOfferDiscountAmount: 0,
+            subtotalAmount: 0,
+            appliedCoupon: null,
+            couponDiscountAmount: 0,
+            totalSavingsAmount: 0,
+            taxAmount: 0,
+            totalAmount: 0,
+            couponError: '',
+            couponValidating: false,
+          },
+    [activeTable, getPricingSummaryForTable]
+  );
+
+  const totalItems = pricing.totalItems;
+  const subtotalAmount = pricing.subtotalAmount;
+  const taxAmount = pricing.taxAmount;
+  const totalAmount = pricing.totalAmount;
   const brandName = formatBrandDisplayName(settings?.restaurantName);
 
   const nameValidation = useMemo(() => validateCustomerName(customerName), [customerName]);
@@ -73,6 +99,17 @@ export default function CheckoutPage() {
   }, [settings, totalAmount]);
 
   if (!activeTable || cartItems.length === 0) {
+    if (submitting) {
+      return (
+        <CustomerLayout hasValidSession={Boolean(activeTable)} activeTable={activeTable} cartCount={0}>
+          <div className="container" style={{ padding: '3rem 1rem', textAlign: 'center' }}>
+            <div className="card" style={{ padding: '2rem', maxWidth: 480, margin: '0 auto' }}>
+              Sending your order to the kitchen...
+            </div>
+          </div>
+        </CustomerLayout>
+      );
+    }
     return (
       <CustomerLayout hasValidSession={Boolean(activeTable)} activeTable={activeTable} cartCount={0}>
         <div className="container" style={{ padding: '3rem 1rem' }}>
@@ -91,12 +128,20 @@ export default function CheckoutPage() {
     );
   }
 
-  const handleContinueToPayment = (e) => {
+  const handleContinueToPayment = async (e) => {
     e.preventDefault();
     setDetailsAttempted(true);
     setErrorMsg('');
     if (!nameValidation.valid || !mobileValidation.valid) {
       return;
+    }
+    if (pricing.appliedCoupon?.code) {
+      try {
+        await applyCouponForTable(activeTable, pricing.appliedCoupon.code, mobileValidation.normalized);
+      } catch (err) {
+        setErrorMsg(err.message || 'Coupon cannot be used for this mobile number.');
+        return;
+      }
     }
     setCustomerName(nameValidation.name);
     setCheckoutStep('payment');
@@ -121,6 +166,10 @@ export default function CheckoutPage() {
         customerMobile: mobileValidation.normalized,
         paymentMethod,
         customerNote,
+        couponCode: pricing.appliedCoupon?.code || '',
+        orderUpdatesConsent,
+        marketingConsent,
+        privacyAccepted: true,
       });
       showToast(`Order ${order.orderCode} created!`, 'success');
       navigate(`/order-success?orderId=${encodeURIComponent(order.orderCode)}`, { state: { order } });
@@ -262,6 +311,49 @@ export default function CheckoutPage() {
                       {mobileValidation.error}
                     </div>
                   ) : null}
+                </div>
+
+                {/* Privacy Disclosure & Consent Checkboxes */}
+                <div
+                  style={{
+                    padding: '0.8rem 0.95rem',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--brand-navy-tint)',
+                    border: '1px solid var(--border-default)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.55rem',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem', cursor: 'pointer' }}>
+                    <input
+                      id="ck-consent-order-updates"
+                      type="checkbox"
+                      checked={orderUpdatesConsent}
+                      onChange={(e) => setOrderUpdatesConsent(e.target.checked)}
+                      style={{ marginTop: 2 }}
+                    />
+                    <span>
+                      Receive order status updates and dine-in billing receipts for this mobile number.
+                    </span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.55rem', cursor: 'pointer' }}>
+                    <input
+                      id="ck-consent-marketing"
+                      type="checkbox"
+                      checked={marketingConsent}
+                      onChange={(e) => setMarketingConsent(e.target.checked)}
+                      style={{ marginTop: 2 }}
+                    />
+                    <span>
+                      Optional: Send me special combo offers and seasonal menu announcements from ALTHAF FOOD COURT.
+                    </span>
+                  </label>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', paddingLeft: '1.4rem' }}>
+                    Your Name and Mobile Number are stored securely in our private kitchen database solely for order management and receipts, and are never shown on public menus.
+                  </div>
                 </div>
               </div>
 
@@ -406,12 +498,60 @@ export default function CheckoutPage() {
             <div style={{ borderTop: '1px solid var(--border-default)', borderBottom: '1px solid var(--border-default)', padding: '0.65rem 0', margin: '0.4rem 0', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
               {cartItems.map((i) => (
                 <div key={i.productMongoId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: 'var(--text-primary)' }}>
-                  <span>{i.productName} × {i.quantity}</span>
+                  <span>
+                    {i.productName} × {i.quantity}
+                    {i.hasActiveOffer ? (
+                      <span style={{ display: 'block', fontSize: '0.75rem', color: 'var(--status-available-text)' }}>
+                        <s>{formatCurrency(i.originalPrice)}</s> → {formatCurrency(i.price)} each
+                      </span>
+                    ) : null}
+                  </span>
                   <strong>{formatCurrency(i.subtotal)}</strong>
                 </div>
               ))}
             </div>
+
+            {pricing.productOfferDiscountAmount > 0 ? (
+              <>
+                <div className="summary-line"><span>Original Total</span><span>{formatCurrency(pricing.originalSubtotalAmount)}</span></div>
+                <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 600 }}>
+                  <span>Product Offer Savings</span>
+                  <span>−{formatCurrency(pricing.productOfferDiscountAmount)}</span>
+                </div>
+              </>
+            ) : null}
+
             <div className="summary-line"><span>Subtotal</span><span>{formatCurrency(subtotalAmount)}</span></div>
+
+            <CouponSection
+              appliedCoupon={pricing.appliedCoupon}
+              couponDiscountAmount={pricing.couponDiscountAmount}
+              couponError={pricing.couponError}
+              validating={pricing.couponValidating}
+              onApply={(code) =>
+                applyCouponForTable(
+                  activeTable,
+                  code,
+                  mobileValidation.valid ? mobileValidation.normalized : ''
+                )
+              }
+              onRemove={() => removeCouponForTable(activeTable)}
+            />
+
+            {pricing.couponDiscountAmount > 0 ? (
+              <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 600 }}>
+                <span>Coupon Discount ({pricing.appliedCoupon?.code})</span>
+                <span>−{formatCurrency(pricing.couponDiscountAmount)}</span>
+              </div>
+            ) : null}
+
+            {pricing.totalSavingsAmount > 0 ? (
+              <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 700 }}>
+                <span>Total Savings</span>
+                <span>{formatCurrency(pricing.totalSavingsAmount)}</span>
+              </div>
+            ) : null}
+
             <div className="summary-line"><span>Charges / Tax</span><span>Included ({formatCurrency(taxAmount)})</span></div>
             <div className="summary-line summary-line--total"><span>Final Bill Amount</span><span>{formatCurrency(totalAmount)}</span></div>
           </aside>

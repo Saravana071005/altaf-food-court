@@ -7,11 +7,8 @@ import { AdminProvider, useAdmin } from './context/AdminContext';
 import LoginPage from './pages/LoginPage';
 import ChefLoginPage from './pages/ChefLoginPage';
 import DashboardPage from './pages/DashboardPage';
-import MenuManagementPage from './pages/MenuManagementPage';
+import ProductManagementPage from './pages/ProductManagementPage';
 import CategoriesPage from './pages/CategoriesPage';
-import FoodAvailabilityPage from './pages/FoodAvailabilityPage';
-import PriceManagementPage from './pages/PriceManagementPage';
-import ImageManagementPage from './pages/ImageManagementPage';
 import LiveOrdersPage from './pages/LiveOrdersPage';
 import KitchenDashboardPage from './pages/KitchenDashboardPage';
 import TableManagementPage from './pages/TableManagementPage';
@@ -19,6 +16,7 @@ import QrCodesPage from './pages/QrCodesPage';
 import BillingPage from './pages/BillingPage';
 import OrderHistoryPage from './pages/OrderHistoryPage';
 import CustomersPage from './pages/CustomersPage';
+import CouponsPage from './pages/CouponsPage';
 import SettingsPage from './pages/SettingsPage';
 
 function RequireRole({ allowedRoles, children }) {
@@ -69,21 +67,14 @@ function AdminRoutesShell() {
             }
           />
           <Route
-            path="menu"
-            element={
-              <RequireRole allowedRoles={['ADMIN']}>
-                <MenuManagementPage headingNote="Master Control Center: Create, edit, toggle availability (AVAILABLE / LIMITED / UNAVAILABLE), manage visibility, prices, and Cloudinary images — changes sync immediately to Customer Ordering and Public Availability." />
-              </RequireRole>
-            }
-          />
-          <Route
             path="products"
             element={
               <RequireRole allowedRoles={['ADMIN']}>
-                <MenuManagementPage />
+                <ProductManagementPage />
               </RequireRole>
             }
           />
+          <Route path="menu" element={<Navigate to="/products" replace />} />
           <Route
             path="categories"
             element={
@@ -92,30 +83,9 @@ function AdminRoutesShell() {
               </RequireRole>
             }
           />
-          <Route
-            path="food-availability"
-            element={
-              <RequireRole allowedRoles={['ADMIN']}>
-                <FoodAvailabilityPage />
-              </RequireRole>
-            }
-          />
-          <Route
-            path="prices"
-            element={
-              <RequireRole allowedRoles={['ADMIN']}>
-                <PriceManagementPage />
-              </RequireRole>
-            }
-          />
-          <Route
-            path="images"
-            element={
-              <RequireRole allowedRoles={['ADMIN']}>
-                <ImageManagementPage />
-              </RequireRole>
-            }
-          />
+          <Route path="food-availability" element={<Navigate to="/products" replace />} />
+          <Route path="prices" element={<Navigate to="/products" replace />} />
+          <Route path="images" element={<Navigate to="/products" replace />} />
           <Route
             path="orders"
             element={
@@ -169,6 +139,14 @@ function AdminRoutesShell() {
             element={
               <RequireRole allowedRoles={['ADMIN']}>
                 <CustomersPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="coupons"
+            element={
+              <RequireRole allowedRoles={['ADMIN']}>
+                <CouponsPage />
               </RequireRole>
             }
           />

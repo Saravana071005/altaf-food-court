@@ -1,9 +1,10 @@
-import { AVAILABILITY } from '../../../../shared/constants/availability.js';
+import { AVAILABILITY, isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
 import { BRAND } from '../../../../shared/constants/brand.js';
 
 export const STATUS_META = {
   [AVAILABILITY.AVAILABLE]: { label: 'Available', tone: 'available' },
   [AVAILABILITY.LIMITED]: { label: 'Limited Stock', tone: 'limited' },
+  [AVAILABILITY.OUT_OF_STOCK]: { label: 'Out of Stock', tone: 'unavailable' },
   [AVAILABILITY.UNAVAILABLE]: { label: 'Not Available', tone: 'unavailable' },
 };
 
@@ -12,7 +13,7 @@ export function getStatusMeta(availability) {
 }
 
 export function isOutOfStock(product) {
-  return product?.availability === AVAILABILITY.UNAVAILABLE;
+  return isOrderBlockedAvailability(product?.availability);
 }
 
 export function getCategory(product) {

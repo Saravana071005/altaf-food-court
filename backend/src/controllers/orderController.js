@@ -392,7 +392,10 @@ export async function executeCreateOrderCore({
             totalAmount: pricing.totalAmount,
             paymentMethod: cleanPaymentMethod,
             paymentStatus: PAYMENT_STATUS.PENDING,
-            orderStatus: ORDER_STATUS.NEW,
+            orderStatus: isWaiterOrder ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.NEW,
+            acceptedAt: isWaiterOrder ? orderTimestamp : null,
+            kitchenSentAt: isWaiterOrder ? orderTimestamp : null,
+            acceptedByAdminId: isWaiterOrder && actorUser?.adminId ? String(actorUser.adminId) : '',
             customerNote: String(customerNote || '').trim().slice(0, 200),
             cancellationTokenHash,
             submittedByRole: isWaiterOrder ? (actorUser?.role || 'WAITER') : 'CUSTOMER',
@@ -437,6 +440,11 @@ export async function executeCreateOrderCore({
     markLocalOrderEmit(txRes.createdOrder._id, 'created');
     emitRoleEvent(['ADMIN'], 'new_order', { order: sanitizedAdminOrder });
     emitRoleEvent(['ADMIN'], 'order:created', { order: sanitizedAdminOrder });
+    if (isKitchenVisibleStatus(sanitizedAdminOrder.orderStatus)) {
+      emitRoleEvent(['CHEF'], 'kitchen:order:updated', {
+        order: sanitizeOrderForKitchen(txRes.createdOrder),
+      });
+    }
     if (txRes.customerId) {
       emitRoleEvent(['ADMIN'], 'customers:updated', { customerId: txRes.customerId });
     }
@@ -597,6 +605,9 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
           );
         }
         orderDoc.acceptedAt = orderDoc.acceptedAt || now;
+        orderDoc.kitchenSentAt = orderDoc.kitchenSentAt || orderDoc.acceptedAt || now;
+        orderDoc.acceptedByAdminId =
+          orderDoc.acceptedByAdminId || req.user?.adminId || 'ADMIN';
       }
 
       if (targetStatus === ORDER_STATUS.PREPARING) {
@@ -624,6 +635,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
             { statusCode: 409 }
           );
         }
+        orderDoc.servedAt = orderDoc.servedAt || now;
         orderDoc.completedAt = orderDoc.completedAt || now;
       }
 

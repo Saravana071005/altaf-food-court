@@ -92,11 +92,31 @@ const productSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    displayOrder: {
+      type: Number,
+      default: 0,
+      index: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: String,
+      trim: true,
+      default: '',
+    },
   },
   { timestamps: true }
 );
 
-productSchema.index({ isVisible: 1, availability: 1, categoryId: 1 });
+productSchema.index({ isDeleted: 1, isVisible: 1, availability: 1, categoryId: 1 });
+productSchema.index({ isDeleted: 1, displayOrder: 1, updatedAt: -1 });
 productSchema.index({ createdAt: -1 });
 productSchema.index({ productName: 'text', description: 'text' });
 

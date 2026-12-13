@@ -1,0 +1,82 @@
+{
+  "name": "@altaf/desktop",
+  "version": "2.0.0",
+  "description": "ALTHAF FOOD COURT — Windows Desktop Admin Application (Electron + Shared MongoDB Atlas)",
+  "private": true,
+  "main": "main.cjs",
+  "author": "ALTHAF FOOD COURT",
+  "license": "PROPRIETARY",
+  "scripts": {
+    "verify:deps": "node scripts/verify-backend-deps.mjs --target=source",
+    "verify:packaged": "node scripts/verify-backend-deps.mjs --target=unpacked",
+    "prepare-bundle": "node scripts/prepare-bundle.mjs",
+    "start": "npm run verify:deps && electron .",
+    "pack:dir": "npm run prepare-bundle && electron-builder --dir --win && npm run verify:packaged",
+    "dist:win": "npm run prepare-bundle && electron-builder --win nsis portable && npm run verify:packaged"
+  },
+  "devDependencies": {
+    "electron": "35.7.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.althaffoodcourt.admin",
+    "productName": "ALTHAF FOOD COURT",
+    "copyright": "Copyright © ALTHAF FOOD COURT",
+    "electronVersion": "35.7.5",
+    "npmRebuild": false,
+    "directories": {
+      "app": "app",
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "build/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "bundle",
+        "to": "bundle",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "ALTHAF-FOOD-COURT-Setup.${ext}",
+      "include": "build/installer.nsh",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "shortcutName": "ALTHAF FOOD COURT Admin"
+    },
+    "portable": {
+      "artifactName": "ALTHAF-FOOD-COURT-Portable.${ext}"
+    }
+  }
+}

@@ -55,7 +55,7 @@ export const ORDER_STATUS_LABELS = {
   CANCELLED: 'Cancelled',
 };
 
-export function normalizeOrderStatus(status, paymentStatus) {
+export function normalizeOrderStatus(status) {
   if (status === ORDER_STATUS.CANCELLED) return ORDER_STATUS.CANCELLED;
   if (status === ORDER_STATUS.REJECTED) return ORDER_STATUS.REJECTED;
   if (status === ORDER_STATUS.COMPLETED) return ORDER_STATUS.SERVED;
@@ -63,13 +63,9 @@ export function normalizeOrderStatus(status, paymentStatus) {
   if (status === ORDER_STATUS.READY) return ORDER_STATUS.READY;
   if (status === ORDER_STATUS.PREPARING) return ORDER_STATUS.PREPARING;
   if (status === ORDER_STATUS.ACCEPTED) return ORDER_STATUS.ACCEPTED;
-  if (status === ORDER_STATUS.NEW) {
-    return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.NEW;
-  }
-  if (status === ORDER_STATUS.PENDING) {
-    return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
-  }
-  return paymentStatus === 'PAID' ? ORDER_STATUS.ACCEPTED : ORDER_STATUS.PENDING;
+  if (status === ORDER_STATUS.NEW) return ORDER_STATUS.NEW;
+  if (status === ORDER_STATUS.PENDING) return ORDER_STATUS.PENDING;
+  return ORDER_STATUS.PENDING;
 }
 
 export function isKitchenVisibleStatus(status) {

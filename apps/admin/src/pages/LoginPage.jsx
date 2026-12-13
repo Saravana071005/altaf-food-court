@@ -108,8 +108,8 @@ export default function LoginPage() {
           <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.45rem' }}>
             <span className={`badge ${health?.dbConnected ? 'badge-available' : 'badge-limited'}`}>
               {health?.dbConnected
-                ? 'Connected to Shared Backend & MongoDB'
-                : health?.error || 'Checking Shared Backend Status...'}
+                ? 'Connected to MongoDB Atlas Backend'
+                : health?.dbError || health?.error || 'Checking MongoDB Atlas Connection...'}
             </span>
           </div>
         </div>

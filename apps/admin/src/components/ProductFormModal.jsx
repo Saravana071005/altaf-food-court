@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Upload, X, Image as ImageIcon } from 'lucide-react';
+import { Upload, X, Image as ImageIcon, Trash2 } from 'lucide-react';
 import { AVAILABILITY } from '../../../../shared/constants/availability.js';
 import { resolveImageUrl } from '../../../../shared/utils/formatters.js';
 import { API_BASE_URL } from '../api/client';
@@ -15,11 +15,14 @@ export default function ProductFormModal({
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [price, setPrice] = useState('');
+  const [displayOrder, setDisplayOrder] = useState('0');
   const [availability, setAvailability] = useState(AVAILABILITY.AVAILABLE);
   const [isVisible, setIsVisible] = useState(true);
   const [isVeg, setIsVeg] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [removeImage, setRemoveImage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -30,21 +33,27 @@ export default function ProductFormModal({
       setDescription(initialProduct.description || '');
       setCategoryId(initialProduct.categoryId?._id || initialProduct.categoryId || categories[0]?._id || '');
       setPrice(String(initialProduct.price ?? ''));
+      setDisplayOrder(String(initialProduct.displayOrder ?? 0));
       setAvailability(initialProduct.availability || AVAILABILITY.AVAILABLE);
       setIsVisible(initialProduct.isVisible !== false);
       setIsVeg(Boolean(initialProduct.isVeg));
+      setImageUrlInput(initialProduct.imageUrl || '');
       setPreviewUrl(resolveImageUrl(initialProduct.imageUrl, API_BASE_URL));
       setSelectedFile(null);
+      setRemoveImage(false);
     } else {
       setProductName('');
       setDescription('');
       setCategoryId(categories[0]?._id || '');
       setPrice('');
+      setDisplayOrder('0');
       setAvailability(AVAILABILITY.AVAILABLE);
       setIsVisible(true);
       setIsVeg(false);
+      setImageUrlInput('');
       setPreviewUrl('');
       setSelectedFile(null);
+      setRemoveImage(false);
     }
     setErrorMsg('');
     setSubmitting(false);
@@ -56,7 +65,15 @@ export default function ProductFormModal({
     const file = e.target.files?.[0];
     if (!file) return;
     setSelectedFile(file);
+    setRemoveImage(false);
     setPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleRemoveImage = () => {
+    setSelectedFile(null);
+    setPreviewUrl('');
+    setImageUrlInput('');
+    setRemoveImage(true);
   };
 
   const handleSubmit = async (e) => {
@@ -70,16 +87,23 @@ export default function ProductFormModal({
       return setErrorMsg('Price must be greater than 0.');
     }
 
+    const parsedOrder = Number.isFinite(Number(displayOrder)) ? Math.floor(Number(displayOrder)) : 0;
+
     const formData = new FormData();
     formData.append('productName', productName.trim());
     formData.append('description', description.trim());
     formData.append('categoryId', categoryId);
     formData.append('price', String(parsedPrice));
+    formData.append('displayOrder', String(parsedOrder));
     formData.append('availability', availability);
     formData.append('isVisible', String(isVisible));
     formData.append('isVeg', String(isVeg));
     if (selectedFile) {
       formData.append('image', selectedFile);
+    } else if (removeImage) {
+      formData.append('removeImage', 'true');
+    } else if (imageUrlInput.trim()) {
+      formData.append('imageUrl', imageUrlInput.trim());
     }
 
     setSubmitting(true);
@@ -97,7 +121,7 @@ export default function ProductFormModal({
       <form className="modal-card" onSubmit={handleSubmit}>
         <div className="modal-header">
           <h3 id="product-form-title" className="modal-title">
-            {initialProduct ? 'Edit Product (Master Catalog)' : 'Create Product (Master Catalog)'}
+            {initialProduct ? 'Edit Product (Catalog)' : 'Add New Product'}
           </h3>
           <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close">
             <X size={18} />
@@ -144,6 +168,7 @@ export default function ProductFormModal({
                 id="pf-price"
                 type="number"
                 min="1"
+                step="0.5"
                 className="input-field"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
@@ -154,37 +179,50 @@ export default function ProductFormModal({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.85rem' }}>
             <div>
-              <label htmlFor="pf-avail" className="form-label">Availability</label>
+              <label htmlFor="pf-avail" className="form-label">Availability Status</label>
               <select
                 id="pf-avail"
                 className="select-field"
                 value={availability}
                 onChange={(e) => setAvailability(e.target.value)}
               >
-                <option value={AVAILABILITY.AVAILABLE}>AVAILABLE</option>
-                <option value={AVAILABILITY.LIMITED}>LIMITED</option>
-                <option value={AVAILABILITY.UNAVAILABLE}>UNAVAILABLE</option>
+                <option value={AVAILABILITY.AVAILABLE}>Available</option>
+                <option value={AVAILABILITY.UNAVAILABLE}>Unavailable</option>
+                <option value={AVAILABILITY.OUT_OF_STOCK}>Out of Stock</option>
+                <option value={AVAILABILITY.LIMITED}>Limited Stock</option>
               </select>
             </div>
 
             <div>
-              <span className="form-label">Visibility &amp; Diet</span>
-              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`filter-pill ${isVisible ? 'filter-pill--active' : ''}`}
-                  onClick={() => setIsVisible((v) => !v)}
-                >
-                  {isVisible ? 'Visible Publicly' : 'Hidden'}
-                </button>
-                <button
-                  type="button"
-                  className={`filter-pill ${isVeg ? 'filter-pill--active' : ''}`}
-                  onClick={() => setIsVeg((v) => !v)}
-                >
-                  {isVeg ? 'Veg' : 'Non-Veg'}
-                </button>
-              </div>
+              <label htmlFor="pf-order" className="form-label">Display Order</label>
+              <input
+                id="pf-order"
+                type="number"
+                className="input-field"
+                value={displayOrder}
+                onChange={(e) => setDisplayOrder(e.target.value)}
+                placeholder="0"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="form-label">Visibility &amp; Diet</span>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`filter-pill ${isVisible ? 'filter-pill--active' : ''}`}
+                onClick={() => setIsVisible((v) => !v)}
+              >
+                {isVisible ? 'Visible Publicly' : 'Hidden'}
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${isVeg ? 'filter-pill--active' : ''}`}
+                onClick={() => setIsVeg((v) => !v)}
+              >
+                {isVeg ? 'Veg' : 'Non-Veg'}
+              </button>
             </div>
           </div>
 
@@ -200,16 +238,16 @@ export default function ProductFormModal({
           </div>
 
           <div>
-            <span className="form-label">Product Image (Uploaded via Backend to Cloudinary)</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <span className="form-label">Product Image (Cloudinary / Shared Storage)</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
               <div
                 style={{
-                  width: 112,
-                  height: 84,
+                  width: 96,
+                  height: 72,
                   borderRadius: 10,
                   overflow: 'hidden',
-                  border: '1px solid var(--color-border-strong)',
-                  background: 'var(--color-ivory)',
+                  border: '1px solid var(--border-strong)',
+                  background: 'var(--bg-primary)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -218,20 +256,32 @@ export default function ProductFormModal({
                 {previewUrl ? (
                   <img src={previewUrl} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
-                  <ImageIcon size={24} color="#6f6669" />
+                  <ImageIcon size={22} color="#64748B" />
                 )}
               </div>
 
-              <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
-                <Upload size={15} />
-                {selectedFile ? selectedFile.name : 'Choose Image File'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileChange}
-                  style={{ display: 'none' }}
-                />
-              </label>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                  <Upload size={14} />
+                  {selectedFile ? selectedFile.name : previewUrl ? 'Replace Image' : 'Upload Image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleFileChange}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+
+                {previewUrl || initialProduct?.imageUrl ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleRemoveImage}
+                  >
+                    <Trash2 size={14} /> Remove Image
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         </div>
@@ -239,7 +289,7 @@ export default function ProductFormModal({
         <div className="modal-footer">
           <button type="button" className="btn btn-outline" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? 'Saving to Backend...' : 'Save Product'}
+            {submitting ? 'Saving to MongoDB...' : initialProduct ? 'Save Changes' : 'Create Product'}
           </button>
         </div>
       </form>

@@ -2,12 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
-  SlidersHorizontal,
   UtensilsCrossed,
   Tags,
-  ToggleRight,
-  IndianRupee,
-  Image as ImageIcon,
   ClipboardList,
   ChefHat,
   Armchair,
@@ -16,6 +12,7 @@ import {
   History,
   Settings,
   Users,
+  TicketPercent,
   LogOut,
   Menu,
   X,
@@ -35,12 +32,8 @@ import './AdminLayout.css';
 
 const ADMIN_NAV_ITEMS = [
   { to: '/dashboard', label: 'Home / Dashboard', icon: LayoutDashboard },
-  { to: '/menu', label: 'Menu Management', icon: SlidersHorizontal },
-  { to: '/products', label: 'Products', icon: UtensilsCrossed },
+  { to: '/products', label: 'Product Management', icon: UtensilsCrossed },
   { to: '/categories', label: 'Categories', icon: Tags },
-  { to: '/food-availability', label: 'Food Availability', icon: ToggleRight },
-  { to: '/prices', label: 'Price Management', icon: IndianRupee },
-  { to: '/images', label: 'Image Management', icon: ImageIcon },
   { to: '/orders', label: 'Live Orders', icon: ClipboardList },
   { to: '/kitchen', label: 'Chef Kitchen View', icon: ChefHat },
   { to: '/tables', label: 'Table Management', icon: Armchair },
@@ -48,6 +41,7 @@ const ADMIN_NAV_ITEMS = [
   { to: '/billing', label: 'Billing', icon: ReceiptIndianRupee },
   { to: '/history', label: 'Order History', icon: History },
   { to: '/customers', label: 'Customer Details', icon: Users },
+  { to: '/coupons', label: 'Coupon Codes', icon: TicketPercent },
   { to: '/settings', label: 'Settings & Staff', icon: Settings },
 ];
 
@@ -63,6 +57,7 @@ export default function AdminLayout() {
     orders,
     settings,
     health,
+    loadingData,
     apiError,
     refreshAllData,
     logout,
@@ -267,11 +262,12 @@ export default function AdminLayout() {
             <button
               type="button"
               className="btn btn-outline btn-sm"
-              onClick={refreshAllData}
-              title="Refresh from backend API"
+              onClick={() => refreshAllData({ notify: true })}
+              disabled={loadingData}
+              title="Refresh from MongoDB Atlas backend API"
             >
-              <RefreshCw size={14} />
-              Sync
+              <RefreshCw size={14} className={loadingData ? 'spin' : undefined} />
+              {loadingData ? 'Syncing...' : 'Sync'}
             </button>
           </div>
         </header>

@@ -151,7 +151,22 @@ export default function BillingPage() {
                       </td>
                       <td>{formatTableLabel(ord.tableNumber, ord.orderType)}</td>
                       <td style={{ maxWidth: 240 }}>{ord.items.map((i) => `${i.productName} ×${i.quantity}`).join(', ')}</td>
-                      <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
+                      <td>
+                        <strong>{formatCurrency(ord.totalAmount)}</strong>
+                        {(Number(ord.productOfferDiscountAmount || 0) > 0 ||
+                          Number(ord.couponDiscountAmount || 0) > 0) && (
+                          <div style={{ fontSize: '0.74rem', color: '#15803d', marginTop: '0.15rem' }}>
+                            {Number(ord.productOfferDiscountAmount || 0) > 0 && (
+                              <span>Offer -{formatCurrency(ord.productOfferDiscountAmount)} </span>
+                            )}
+                            {Number(ord.couponDiscountAmount || 0) > 0 && (
+                              <span>
+                                {ord.appliedCoupon?.code || 'COUPON'} -{formatCurrency(ord.couponDiscountAmount)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td><span className="badge badge-silver">{ord.paymentMethod}</span></td>
                       <td><PaymentStatusBadge status={ord.paymentStatus} /></td>
                       <td><OrderStatusBadge status={ord.orderStatus} paymentStatus={ord.paymentStatus} /></td>
@@ -213,6 +228,24 @@ export default function BillingPage() {
                   </div>
                 ))}
               </div>
+              {Number(billOrder.originalSubtotalAmount || 0) > Number(billOrder.totalAmount || 0) && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
+                  <span>Original Subtotal</span>
+                  <span>{formatCurrency(billOrder.originalSubtotalAmount)}</span>
+                </div>
+              )}
+              {Number(billOrder.productOfferDiscountAmount || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#15803d', marginBottom: '0.25rem' }}>
+                  <span>Product Offer Savings</span>
+                  <span>-{formatCurrency(billOrder.productOfferDiscountAmount)}</span>
+                </div>
+              )}
+              {Number(billOrder.couponDiscountAmount || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#15803d', marginBottom: '0.35rem' }}>
+                  <span>Coupon ({billOrder.appliedCoupon?.code || 'COUPON'})</span>
+                  <span>-{formatCurrency(billOrder.couponDiscountAmount)}</span>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.1rem', fontWeight: 800, color: 'var(--color-burgundy-dark)' }}>
                 <span>Total</span><span>{formatCurrency(billOrder.totalAmount)}</span>
               </div>

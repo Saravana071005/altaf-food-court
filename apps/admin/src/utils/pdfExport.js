@@ -27,8 +27,12 @@ function pdfStringLiteral(text) {
 }
 
 function fmtMoney(amount) {
-  const num = Number(amount || 0);
-  return `Rs. ${num.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+  const num = Math.round((Number(amount || 0) + Number.EPSILON) * 100) / 100;
+  const isWhole = Math.abs(num - Math.round(num)) < 0.005;
+  return `Rs. ${num.toLocaleString('en-IN', {
+    minimumFractionDigits: isWhole ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
 function fmtDate(iso) {
@@ -434,12 +438,22 @@ function formatOrderRow(ord) {
       ? 'TAKEAWAY'
       : `T-${String(ord.tableNumber).padStart(2, '0')} / ${ord.orderType === 'DINE_IN' ? 'DINING' : ord.orderType || 'DINING'}`;
   const statusStr = `${ord.paymentStatus === 'PAID' ? 'PAID' : 'UNPAID'} | ${ord.orderStatus}`;
+  const savingsParts = [];
+  if (Number(ord.productOfferDiscountAmount || 0) > 0) {
+    savingsParts.push(`Offer -${fmtMoney(ord.productOfferDiscountAmount)}`);
+  }
+  if (Number(ord.couponDiscountAmount || 0) > 0) {
+    savingsParts.push(`${ord.appliedCoupon?.code || 'COUPON'} -${fmtMoney(ord.couponDiscountAmount)}`);
+  }
+  const billText = savingsParts.length
+    ? `${fmtMoney(ord.totalAmount)}\n(${savingsParts.join(', ')})`
+    : fmtMoney(ord.totalAmount);
   return [
     ord.orderCode || '-',
     fmtDateTime(ord.createdAt),
     itemsText || '-',
     tableStr,
-    fmtMoney(ord.totalAmount),
+    billText,
     ord.paymentMethod || '-',
     statusStr,
   ];

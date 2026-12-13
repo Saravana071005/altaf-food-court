@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { AVAILABILITY } from '../../../../shared/constants/availability.js';
+import { isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
 import { TABLE_COUNT } from '../../../../shared/constants/tables.js';
+import {
+  evaluateProductOffer,
+  normalizeCouponCode,
+  roundCurrency,
+} from '../../../../shared/utils/pricing.js';
 import { apiRequest, createRealtimeSocket } from '../api/client';
 
 const OrderingContext = createContext(null);
@@ -8,9 +13,11 @@ const OrderingContext = createContext(null);
 const SESSION_CART_KEY = 'altaf_ordering_session_cart_v3';
 const SESSION_PREFS_KEY = 'altaf_ordering_session_prefs_v1';
 const SESSION_LOCKED_TABLE_KEY = 'altaf_ordering_locked_table_v3';
+const SESSION_CUSTOMER_QR_TOKEN_KEY = 'altaf_ordering_customer_qr_token_v1';
 const SESSION_LAST_ORDERED_TABLE_KEY = 'altaf_ordering_last_table_v3';
 const SESSION_LAST_ORDER_CODE_KEY = 'altaf_ordering_last_code_v3';
 const SESSION_CANCEL_TOKENS_KEY = 'altaf_ordering_cancel_tokens_v1';
+const SESSION_COUPONS_KEY = 'altaf_ordering_coupons_v1';
 
 function readSession(key, fallback) {
   try {
@@ -68,9 +75,22 @@ export function OrderingProvider({ children }) {
 
   const [cartsByTable, setCartsByTable] = useState(() => readSession(SESSION_CART_KEY, {}));
   const [itemPrefsByTable, setItemPrefsByTable] = useState(() => readSession(SESSION_PREFS_KEY, {}));
+  const [couponCodesByTable, setCouponCodesByTable] = useState(() =>
+    readSession(SESSION_COUPONS_KEY, {})
+  );
+  const [couponValidationByTable, setCouponValidationByTable] = useState({});
   const [activeTable, setActiveTable] = useState(() => {
     const locked = readSession(SESSION_LOCKED_TABLE_KEY, null);
     return isValidTableNumber(locked) ? Number(locked) : null;
+  });
+  const [customerQrToken, setCustomerQrToken] = useState(() =>
+    readSession(SESSION_CUSTOMER_QR_TOKEN_KEY, '')
+  );
+  const [customerQrValidation, setCustomerQrValidation] = useState({
+    checking: false,
+    valid: true,
+    status: 'ACTIVE',
+    message: '',
   });
   const [lastOrderCode, setLastOrderCode] = useState(() =>
     readSession(SESSION_LAST_ORDER_CODE_KEY, '')
@@ -101,6 +121,10 @@ export function OrderingProvider({ children }) {
     writeSession(SESSION_LAST_ORDER_CODE_KEY, lastOrderCode);
   }, [lastOrderCode]);
 
+  useEffect(() => {
+    writeSession(SESSION_COUPONS_KEY, couponCodesByTable);
+  }, [couponCodesByTable]);
+
   const loadSharedMenuData = useCallback(async () => {
     try {
       setApiError('');
@@ -125,6 +149,34 @@ export function OrderingProvider({ children }) {
     socket.on('menu:updated', () => apiRequest('/api/products').then(setProducts).catch(() => {}));
     socket.on('categories:updated', () => apiRequest('/api/categories').then(setCategories).catch(() => {}));
     socket.on('settings:updated', () => apiRequest('/api/settings').then(setSettings).catch(() => {}));
+    socket.on('table:updated', (payload) => {
+      const currentLocked = readSession(SESSION_LOCKED_TABLE_KEY, null);
+      if (
+        isValidTableNumber(currentLocked) &&
+        (!payload?.tableNumber || Number(payload.tableNumber) === Number(currentLocked))
+      ) {
+        const storedCt = readSession(SESSION_CUSTOMER_QR_TOKEN_KEY, '');
+        const qs = new URLSearchParams({ table: String(currentLocked) });
+        if (storedCt) qs.set('ct', storedCt);
+        apiRequest(`/api/orders/dining-qr/validate?${qs.toString()}`)
+          .then((res) => {
+            setCustomerQrValidation({
+              checking: false,
+              valid: true,
+              status: res?.status || 'ACTIVE',
+              message: '',
+            });
+          })
+          .catch((err) => {
+            setCustomerQrValidation({
+              checking: false,
+              valid: false,
+              status: err.details?.qrStatus || 'DISABLED',
+              message: err.message || 'Dining QR is currently unavailable.',
+            });
+          });
+      }
+    });
     const pollTimer = window.setInterval(() => {
       apiRequest('/api/products').then(setProducts).catch(() => {});
     }, 20000);
@@ -138,15 +190,21 @@ export function OrderingProvider({ children }) {
    * Resolves and locks the table identifier from a scanned QR URL without exposing it in UI.
    * Once locked during an active dine-in session, editing ?table= in the URL cannot change it.
    */
-  const lockTableFromQr = useCallback((rawTableParam) => {
+  const lockTableFromQr = useCallback((rawTableParam, rawCtParam = '') => {
+    const cleanCt = String(rawCtParam || '').trim();
     const existingLocked = readSession(SESSION_LOCKED_TABLE_KEY, null);
     const parsedIncoming = Number(rawTableParam);
 
     if (isValidTableNumber(existingLocked)) {
       const lockedNum = Number(existingLocked);
+      if (cleanCt && (!rawTableParam || parsedIncoming === lockedNum)) {
+        writeSession(SESSION_CUSTOMER_QR_TOKEN_KEY, cleanCt);
+        setCustomerQrToken(cleanCt);
+      }
       setActiveTable(lockedNum);
       return {
         table: lockedNum,
+        ct: cleanCt || readSession(SESSION_CUSTOMER_QR_TOKEN_KEY, ''),
         tamperedAttempt:
           rawTableParam !== null &&
           rawTableParam !== '' &&
@@ -157,20 +215,66 @@ export function OrderingProvider({ children }) {
 
     if (rawTableParam !== null && rawTableParam !== '' && isValidTableNumber(parsedIncoming)) {
       writeSession(SESSION_LOCKED_TABLE_KEY, parsedIncoming);
+      if (cleanCt) {
+        writeSession(SESSION_CUSTOMER_QR_TOKEN_KEY, cleanCt);
+        setCustomerQrToken(cleanCt);
+      }
       setActiveTable(parsedIncoming);
-      return { table: parsedIncoming, tamperedAttempt: false };
+      return { table: parsedIncoming, ct: cleanCt, tamperedAttempt: false };
     }
 
     const lastCompleted = readSession(SESSION_LAST_ORDERED_TABLE_KEY, null);
-    if (!rawTableParam && isValidTableNumber(lastCompleted)) {
+    if (!rawTableParam && !cleanCt && isValidTableNumber(lastCompleted)) {
       const resumeNum = Number(lastCompleted);
       writeSession(SESSION_LOCKED_TABLE_KEY, resumeNum);
       setActiveTable(resumeNum);
-      return { table: resumeNum, tamperedAttempt: false };
+      return { table: resumeNum, ct: readSession(SESSION_CUSTOMER_QR_TOKEN_KEY, ''), tamperedAttempt: false };
     }
 
     setActiveTable(null);
-    return { table: null, tamperedAttempt: false };
+    return { table: null, ct: cleanCt, tamperedAttempt: false };
+  }, []);
+
+  const verifyCustomerQrStatus = useCallback(async ({ tableNumber = null, ctToken = '' } = {}) => {
+    const cleanCt = String(ctToken || '').trim();
+    if (!tableNumber && !cleanCt) {
+      setCustomerQrValidation({ checking: false, valid: false, status: 'INVALID', message: '' });
+      return { valid: false };
+    }
+
+    setCustomerQrValidation((prev) => ({ ...prev, checking: true }));
+    try {
+      const qs = new URLSearchParams();
+      if (isValidTableNumber(tableNumber)) qs.set('table', String(tableNumber));
+      if (cleanCt) qs.set('ct', cleanCt);
+      const data = await apiRequest(`/api/orders/dining-qr/validate?${qs.toString()}`);
+      if (data?.tableNumber && isValidTableNumber(data.tableNumber)) {
+        writeSession(SESSION_LOCKED_TABLE_KEY, Number(data.tableNumber));
+        if (cleanCt) {
+          writeSession(SESSION_CUSTOMER_QR_TOKEN_KEY, cleanCt);
+          setCustomerQrToken(cleanCt);
+        }
+        setActiveTable(Number(data.tableNumber));
+      }
+      setCustomerQrValidation({ checking: false, valid: true, status: 'ACTIVE', message: '' });
+      return { valid: true, ...data };
+    } catch (err) {
+      const qrStatus = err.details?.qrStatus || 'DISABLED';
+      if (cleanCt) {
+        writeSession(SESSION_CUSTOMER_QR_TOKEN_KEY, null);
+        setCustomerQrToken('');
+        if (qrStatus === 'REVOKED' || qrStatus === 'INVALID') {
+          writeSession(SESSION_LOCKED_TABLE_KEY, null);
+        }
+      }
+      setCustomerQrValidation({
+        checking: false,
+        valid: false,
+        status: qrStatus,
+        message: err.message || 'This dining table QR code is unavailable.',
+      });
+      return { valid: false, status: qrStatus, message: err.message };
+    }
   }, []);
 
   const getCartForTable = useCallback(
@@ -183,19 +287,26 @@ export function OrderingProvider({ children }) {
             (p) => p._id === entry.productMongoId || p.productId === entry.productId
           );
           if (!live) return null;
-          const isUnavailable = live.availability === AVAILABILITY.UNAVAILABLE;
+          const isUnavailable = isOrderBlockedAvailability(live.availability);
+          const offerEval = evaluateProductOffer(live);
           return {
             productMongoId: live._id,
             productId: live.productId,
             productName: live.productName,
-            price: Number(live.price),
+            originalPrice: offerEval.originalPrice,
+            price: offerEval.effectivePrice,
+            hasActiveOffer: offerEval.hasActiveOffer,
+            offerLabel: offerEval.offerLabel,
+            offerSavingsPerUnit: offerEval.offerSavings,
+            offerSavingsTotal: roundCurrency(offerEval.offerSavings * entry.quantity),
             imageUrl: live.imageUrl,
             categoryName: live.categoryId?.name || '',
             isVeg: live.isVeg,
             availability: live.availability,
             isUnavailable,
             quantity: entry.quantity,
-            subtotal: Number(live.price) * entry.quantity,
+            originalSubtotal: roundCurrency(offerEval.originalPrice * entry.quantity),
+            subtotal: roundCurrency(offerEval.effectivePrice * entry.quantity),
           };
         })
         .filter(Boolean);
@@ -206,7 +317,7 @@ export function OrderingProvider({ children }) {
   const addToCart = useCallback(
     (tableNumber, product) => {
       if (!isValidTableNumber(tableNumber)) return false;
-      if (product.availability === AVAILABILITY.UNAVAILABLE) {
+      if (isOrderBlockedAvailability(product.availability)) {
         showToast(`${product.productName} is currently unavailable.`, 'warning');
         return false;
       }
@@ -313,15 +424,223 @@ export function OrderingProvider({ children }) {
       delete next[key];
       return next;
     });
+    setCouponCodesByTable((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setCouponValidationByTable((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   }, []);
 
+  const removeCouponForTable = useCallback(
+    (tableNumber, { silent = false, error = '' } = {}) => {
+      if (!tableNumber) return;
+      const key = String(tableNumber);
+      setCouponCodesByTable((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setCouponValidationByTable((prev) => ({
+        ...prev,
+        [key]: { coupon: null, summary: null, validating: false, error },
+      }));
+      if (!silent) {
+        showToast('Coupon removed.', 'info');
+      }
+    },
+    [showToast]
+  );
+
+  const applyCouponForTable = useCallback(
+    async (tableNumber, rawCode, customerMobile = '') => {
+      if (!isValidTableNumber(tableNumber)) {
+        throw new Error('Scan your table QR code first.');
+      }
+      const key = String(tableNumber);
+      const code = normalizeCouponCode(rawCode);
+      if (!code) {
+        throw new Error('Please enter a coupon code.');
+      }
+
+      const cart = getCartForTable(tableNumber);
+      if (cart.length === 0) {
+        throw new Error('Add items to your cart before applying a coupon.');
+      }
+
+      setCouponValidationByTable((prev) => ({
+        ...prev,
+        [key]: { ...(prev[key] || {}), validating: true, error: '' },
+      }));
+
+      try {
+        const res = await apiRequest('/api/coupons/validate', {
+          method: 'POST',
+          body: JSON.stringify({
+            couponCode: code,
+            customerMobile,
+            items: cart.map((i) => ({ productId: i.productMongoId, quantity: i.quantity })),
+          }),
+        });
+
+        setCouponCodesByTable((prev) => ({ ...prev, [key]: res.coupon.code }));
+        setCouponValidationByTable((prev) => ({
+          ...prev,
+          [key]: {
+            coupon: res.coupon,
+            summary: res.summary,
+            validating: false,
+            error: '',
+          },
+        }));
+        showToast(`Coupon ${res.coupon.code} applied!`, 'success');
+        return res;
+      } catch (err) {
+        setCouponCodesByTable((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        setCouponValidationByTable((prev) => ({
+          ...prev,
+          [key]: {
+            coupon: null,
+            summary: null,
+            validating: false,
+            error: err.message || 'Invalid coupon code.',
+          },
+        }));
+        throw err;
+      }
+    },
+    [getCartForTable, showToast]
+  );
+
+  // Auto-revalidate active table coupon whenever cart items or product prices/offers change
+  const activeCartSignature = useMemo(() => {
+    if (!activeTable) return '';
+    const cart = getCartForTable(activeTable);
+    return cart.map((i) => `${i.productMongoId}:${i.quantity}:${i.price}`).join('|');
+  }, [activeTable, getCartForTable]);
+
+  const activeCouponCode = activeTable ? couponCodesByTable[String(activeTable)] || '' : '';
+
+  useEffect(() => {
+    if (!activeTable || !activeCouponCode) return;
+    const key = String(activeTable);
+    const cart = getCartForTable(activeTable);
+    if (cart.length === 0) {
+      removeCouponForTable(activeTable, { silent: true });
+      return;
+    }
+
+    let cancelled = false;
+    apiRequest('/api/coupons/validate', {
+      method: 'POST',
+      body: JSON.stringify({
+        couponCode: activeCouponCode,
+        items: cart.map((i) => ({ productId: i.productMongoId, quantity: i.quantity })),
+      }),
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setCouponValidationByTable((prev) => ({
+          ...prev,
+          [key]: {
+            coupon: res.coupon,
+            summary: res.summary,
+            validating: false,
+            error: '',
+          },
+        }));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        removeCouponForTable(activeTable, {
+          silent: true,
+          error: err.message || 'Applied coupon is no longer valid for this cart.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTable, activeCouponCode, activeCartSignature, getCartForTable, removeCouponForTable]);
+
+  const getPricingSummaryForTable = useCallback(
+    (tableNumber) => {
+      const cart = getCartForTable(tableNumber);
+      const key = String(tableNumber || '');
+      const validation = couponValidationByTable[key] || {};
+
+      const totalItems = cart.reduce((s, i) => s + i.quantity, 0);
+      const originalSubtotalAmount = roundCurrency(
+        cart.reduce((s, i) => s + i.originalSubtotal, 0)
+      );
+      const subtotalAmount = roundCurrency(cart.reduce((s, i) => s + i.subtotal, 0));
+      const productOfferDiscountAmount = roundCurrency(
+        Math.max(0, originalSubtotalAmount - subtotalAmount)
+      );
+
+      const appliedCoupon = validation.coupon || null;
+      const couponDiscountAmount = appliedCoupon
+        ? roundCurrency(Math.min(subtotalAmount, validation.summary?.couponDiscountAmount || 0))
+        : 0;
+      const totalSavingsAmount = roundCurrency(
+        productOfferDiscountAmount + couponDiscountAmount
+      );
+      const taxAmount = 0;
+      const totalAmount = Math.max(
+        0,
+        roundCurrency(subtotalAmount - couponDiscountAmount + taxAmount)
+      );
+
+      return {
+        totalItems,
+        originalSubtotalAmount,
+        productOfferDiscountAmount,
+        subtotalAmount,
+        appliedCoupon,
+        couponDiscountAmount,
+        totalSavingsAmount,
+        taxAmount,
+        totalAmount,
+        couponError: validation.error || '',
+        couponValidating: Boolean(validation.validating),
+      };
+    },
+    [couponValidationByTable, getCartForTable]
+  );
+
   const placeOrder = useCallback(
-    async ({ tableNumber, paymentMethod, customerNote = '', customerName, customerMobile }) => {
+    async ({
+      tableNumber,
+      paymentMethod,
+      customerNote = '',
+      customerName,
+      customerMobile,
+      couponCode,
+      orderUpdatesConsent = true,
+      marketingConsent = false,
+      privacyAccepted = true,
+    }) => {
       if (!isValidTableNumber(tableNumber)) {
         throw new Error('Invalid dining session. Please scan your table QR code again.');
       }
       const cart = getCartForTable(tableNumber);
       if (cart.length === 0) throw new Error('Your cart is empty.');
+
+      const resolvedCouponCode = normalizeCouponCode(
+        couponCode !== undefined
+          ? couponCode
+          : couponCodesByTable[String(tableNumber)] || ''
+      );
 
       const created = await apiRequest('/api/orders', {
         method: 'POST',
@@ -332,6 +651,11 @@ export function OrderingProvider({ children }) {
           customerMobile,
           paymentMethod,
           customerNote,
+          customerQrToken: customerQrToken || readSession(SESSION_CUSTOMER_QR_TOKEN_KEY, ''),
+          orderUpdatesConsent: Boolean(orderUpdatesConsent),
+          marketingConsent: Boolean(marketingConsent),
+          privacyAccepted: Boolean(privacyAccepted),
+          couponCode: resolvedCouponCode || undefined,
           items: cart.map((i) => ({ product: i.productMongoId, quantity: i.quantity })),
         }),
       });
@@ -391,12 +715,14 @@ export function OrderingProvider({ children }) {
       loading,
       apiError,
       activeTable,
+      customerQrValidation,
       lastOrderCode,
       toasts,
       dismissToast,
       showToast,
       loadSharedMenuData,
       lockTableFromQr,
+      verifyCustomerQrStatus,
       getCartForTable,
       addToCart,
       updateCartQuantity,
@@ -405,6 +731,9 @@ export function OrderingProvider({ children }) {
       setItemPreference,
       getCompiledTableNote,
       placeOrder,
+      applyCouponForTable,
+      removeCouponForTable,
+      getPricingSummaryForTable,
       getCancellationToken,
       cancelCustomerOrder,
     }),
@@ -415,12 +744,14 @@ export function OrderingProvider({ children }) {
       loading,
       apiError,
       activeTable,
+      customerQrValidation,
       lastOrderCode,
       toasts,
       dismissToast,
       showToast,
       loadSharedMenuData,
       lockTableFromQr,
+      verifyCustomerQrStatus,
       getCartForTable,
       addToCart,
       updateCartQuantity,
@@ -429,6 +760,9 @@ export function OrderingProvider({ children }) {
       setItemPreference,
       getCompiledTableNote,
       placeOrder,
+      applyCouponForTable,
+      removeCouponForTable,
+      getPricingSummaryForTable,
       getCancellationToken,
       cancelCustomerOrder,
     ]

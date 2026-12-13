@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, X, RotateCcw, AlertTriangle, RefreshCw, Utensils, SlidersHorizontal } from 'lucide-react';
-import { AVAILABILITY } from '../../../../shared/constants/availability.js';
+import { isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
 import { BRAND, formatBrandDisplayName } from '../../../../shared/constants/brand.js';
 import { formatCurrency, formatTableNoBadge, resolveImageUrl } from '../../../../shared/utils/formatters.js';
+import { evaluateProductOffer } from '../../../../shared/utils/pricing.js';
 import { API_BASE_URL } from '../api/client';
 import BrandLogo from '../components/BrandLogo';
 import CustomerLayout from '../components/CustomerLayout';
@@ -27,9 +28,12 @@ export default function OrderPage() {
     loading,
     apiError,
     activeTable,
+    customerQrValidation,
     loadSharedMenuData,
     lockTableFromQr,
+    verifyCustomerQrStatus,
     getCartForTable,
+    getPricingSummaryForTable,
     getItemPreference,
     setItemPreference,
     addToCart,
@@ -38,6 +42,8 @@ export default function OrderPage() {
   } = useOrdering();
 
   const rawTableParam = searchParams.get('table');
+  const rawCtParam = searchParams.get('ct');
+  const rawWaiterTokenParam = searchParams.get('t');
   const skipWelcome = Boolean(location.state?.skipWelcome);
   const [resolvedTable, setResolvedTable] = useState(activeTable);
   const [minDelayElapsed, setMinDelayElapsed] = useState(skipWelcome);
@@ -52,14 +58,30 @@ export default function OrderPage() {
   const [customNote, setCustomNote] = useState('');
 
   useEffect(() => {
-    const result = lockTableFromQr(rawTableParam);
+    if (rawWaiterTokenParam && !rawCtParam) {
+      setResolvedTable(null);
+      return;
+    }
+
+    const result = lockTableFromQr(rawTableParam, rawCtParam || '');
     setResolvedTable(result.table);
+
+    if (result.table || result.ct) {
+      verifyCustomerQrStatus({
+        tableNumber: result.table,
+        ctToken: result.ct || '',
+      }).then((res) => {
+        if (res?.valid && res?.tableNumber) {
+          setResolvedTable(Number(res.tableNumber));
+        }
+      });
+    }
 
     if (result.tamperedAttempt) {
       showToast('Active dine-in session preserved.', 'info');
       navigate('/order', { replace: true, state: { skipWelcome: true } });
     }
-  }, [rawTableParam, lockTableFromQr, navigate, showToast]);
+  }, [rawTableParam, rawCtParam, rawWaiterTokenParam, lockTableFromQr, verifyCustomerQrStatus, navigate, showToast]);
 
   useEffect(() => {
     if (!resolvedTable) return undefined;
@@ -86,8 +108,18 @@ export default function OrderPage() {
     [resolvedTable, getCartForTable]
   );
 
+  const cartPricing = useMemo(
+    () => (resolvedTable ? getPricingSummaryForTable(resolvedTable) : null),
+    [resolvedTable, getPricingSummaryForTable]
+  );
+
   const cartCount = cartItems.reduce((s, i) => s + i.quantity, 0);
-  const cartTotal = cartItems.reduce((s, i) => s + i.subtotal, 0);
+  const cartTotal = cartPricing ? cartPricing.totalAmount : cartItems.reduce((s, i) => s + i.subtotal, 0);
+
+  const inspectedOffer = useMemo(
+    () => (inspectedProduct ? evaluateProductOffer(inspectedProduct) : null),
+    [inspectedProduct]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -95,7 +127,7 @@ export default function OrderPage() {
       const catId = p.categoryId?._id || p.categoryId;
       const catName = p.categoryId?.name || '';
       const matchCat = selectedCategory === 'ALL' || catId === selectedCategory;
-      const isUnavailable = p.availability === AVAILABILITY.UNAVAILABLE;
+      const isUnavailable = isOrderBlockedAvailability(p.availability);
       const matchAvail =
         availabilityFilter === 'all' ||
         (availabilityFilter === 'available' && !isUnavailable) ||
@@ -126,13 +158,53 @@ export default function OrderPage() {
       isDefault ? null : { spiceLevel: spiceChoice, note: customNote }
     );
     const inCart = cartItems.some((c) => c.productMongoId === inspectedProduct._id);
-    if (!inCart && inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE) {
+    if (!inCart && !isOrderBlockedAvailability(inspectedProduct.availability)) {
       addToCart(resolvedTable, inspectedProduct);
     } else {
       showToast(`Saved preparation preference for ${inspectedProduct.productName}.`, 'success');
     }
     setInspectedProduct(null);
   };
+
+  if (rawWaiterTokenParam && !rawCtParam) {
+    return (
+      <CustomerLayout hasValidSession={false} showCartLink={false}>
+        <div className="container" style={{ padding: '3rem 1rem' }}>
+          <div className="empty-state">
+            <div className="empty-state__icon"><AlertTriangle size={26} /></div>
+            <h2 className="empty-state__title">Authorized Staff Only</h2>
+            <p className="empty-state__desc">
+              This QR code is available for authorized staff only.
+            </p>
+          </div>
+        </div>
+      </CustomerLayout>
+    );
+  }
+
+  if (!customerQrValidation.valid && !customerQrValidation.checking && (resolvedTable || rawCtParam)) {
+    const statusLabel =
+      customerQrValidation.status === 'REVOKED'
+        ? 'Table QR Revoked'
+        : customerQrValidation.status === 'DISABLED'
+        ? 'Table QR Disabled'
+        : 'Invalid Table QR';
+
+    return (
+      <CustomerLayout hasValidSession={false} showCartLink={false}>
+        <div className="container" style={{ padding: '3rem 1rem' }}>
+          <div className="empty-state">
+            <div className="empty-state__icon"><AlertTriangle size={26} /></div>
+            <h2 className="empty-state__title">{statusLabel}</h2>
+            <p className="empty-state__desc">
+              {customerQrValidation.message ||
+                `Please ask ${BRAND.name} staff for an active dining table QR code.`}
+            </p>
+          </div>
+        </div>
+      </CustomerLayout>
+    );
+  }
 
   if (!resolvedTable) {
     return (
@@ -374,7 +446,17 @@ export default function OrderPage() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <span className={`diet-dot ${inspectedProduct.isVeg ? 'diet-dot--veg' : 'diet-dot--nonveg'}`} />
-                  <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(inspectedProduct.price)}</strong>
+                  {inspectedOffer?.hasActiveOffer ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.4rem' }}>
+                      <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(inspectedOffer.effectivePrice)}</strong>
+                      <s style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>{formatCurrency(inspectedOffer.originalPrice)}</s>
+                      <span className="badge badge-available" style={{ fontSize: '0.7rem' }}>
+                        Save {formatCurrency(inspectedOffer.offerSavings)}
+                      </span>
+                    </span>
+                  ) : (
+                    <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(inspectedProduct.price)}</strong>
+                  )}
                 </div>
                 <AvailabilityBadge availability={inspectedProduct.availability} />
               </div>
@@ -382,7 +464,7 @@ export default function OrderPage() {
                 {inspectedProduct.description}
               </p>
 
-              {inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE ? (
+              {!isOrderBlockedAvailability(inspectedProduct.availability) ? (
                 <>
                   <div>
                     <div className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -419,7 +501,7 @@ export default function OrderPage() {
               <button type="button" className="btn btn-outline" onClick={() => setInspectedProduct(null)}>
                 Close
               </button>
-              {inspectedProduct.availability !== AVAILABILITY.UNAVAILABLE ? (
+              {!isOrderBlockedAvailability(inspectedProduct.availability) ? (
                 <button type="button" className="btn btn-primary" onClick={handleSaveDishCustomization}>
                   Save &amp; Add to Cart
                 </button>

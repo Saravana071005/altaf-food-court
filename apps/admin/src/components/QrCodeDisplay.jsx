@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { isLocalhostUrl, isValidHttpUrl } from '../api/client';
+import { canRenderQrUrl, IS_DESKTOP_SHELL, isLocalhostUrl, isValidHttpUrl } from '../api/client';
 
 export async function generateQrDataUrl(text, width = 360) {
   return QRCode.toDataURL(text, {
@@ -15,12 +15,15 @@ export async function downloadBrandedTableQrPng({
   tableNumber,
   targetUrl,
   restaurantName = 'ALTHAF FOOD COURT',
+  subtitle = 'SCAN FOR DINE-IN MENU & ORDERING',
+  caption = 'Seating Capacity: 4 Members • Dine-In Only',
+  filePrefix = 'althaf-food-court-table',
 }) {
   if (!isValidHttpUrl(targetUrl)) {
-    throw new Error('Cannot generate Table QR PNG: Ordering Website URL is missing or invalid.');
+    throw new Error('Cannot generate Table QR PNG: Target Website URL is missing or invalid.');
   }
-  if (import.meta.env.PROD && isLocalhostUrl(targetUrl)) {
-    throw new Error('Cannot download a localhost QR code in production.');
+  if (!IS_DESKTOP_SHELL && import.meta.env.PROD && isLocalhostUrl(targetUrl)) {
+    throw new Error('Cannot download a localhost QR code in web production. Set your deployed HTTPS domain first.');
   }
 
   const qrDataUrl = await generateQrDataUrl(targetUrl, 440);
@@ -50,7 +53,7 @@ export async function downloadBrandedTableQrPng({
   ctx.fillText(restaurantName, canvas.width / 2, 86);
   ctx.fillStyle = '#C7D2E2';
   ctx.font = 'bold 16px Poppins, sans-serif';
-  ctx.fillText('SCAN FOR DINE-IN MENU & ORDERING', canvas.width / 2, 128);
+  ctx.fillText(subtitle, canvas.width / 2, 128);
 
   const formattedTable = `TABLE ${String(tableNumber).padStart(2, '0')}`;
   ctx.fillStyle = '#172947';
@@ -58,7 +61,7 @@ export async function downloadBrandedTableQrPng({
   ctx.fillText(formattedTable, canvas.width / 2, 224);
   ctx.fillStyle = '#64748B';
   ctx.font = '600 18px Inter, sans-serif';
-  ctx.fillText('Seating Capacity: 4 Members • Dine-In Only', canvas.width / 2, 258);
+  ctx.fillText(caption, canvas.width / 2, 258);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(100, 286, 440, 440);
@@ -72,7 +75,7 @@ export async function downloadBrandedTableQrPng({
   ctx.fillText(targetUrl, canvas.width / 2, 768, canvas.width - 64);
 
   const link = document.createElement('a');
-  link.download = `althaf-food-court-table-${String(tableNumber).padStart(2, '0')}-qr.png`;
+  link.download = `${filePrefix}-${String(tableNumber).padStart(2, '0')}-qr.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }
@@ -81,9 +84,7 @@ export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code' }) {
   const [dataUrl, setDataUrl] = useState('');
   const rawValue = String(value || '').trim();
   const isUpiUri = /^upi:\/\/pay\?/i.test(rawValue);
-  const invalidOrBlocked =
-    !rawValue ||
-    (!isUpiUri && (!isValidHttpUrl(rawValue) || (import.meta.env.PROD && isLocalhostUrl(rawValue))));
+  const invalidOrBlocked = !rawValue || (!isUpiUri && !canRenderQrUrl(rawValue));
 
   useEffect(() => {
     let active = true;
@@ -122,7 +123,11 @@ export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code' }) {
           fontWeight: 600,
         }}
       >
-        {invalidOrBlocked ? 'QR Disabled (Invalid URL)' : 'Generating QR...'}
+        {!rawValue
+          ? 'QR Not Generated'
+          : invalidOrBlocked
+          ? 'Invalid / Blocked URL'
+          : 'Generating QR...'}
       </div>
     );
   }

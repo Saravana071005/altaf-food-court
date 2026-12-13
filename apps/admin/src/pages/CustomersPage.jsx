@@ -5,10 +5,13 @@ import {
   Download,
   FileText,
   IndianRupee,
+  Pencil,
   Phone,
   RefreshCw,
   Search,
+  ShieldCheck,
   ShoppingBag,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
@@ -31,27 +34,40 @@ export default function CustomersPage() {
   const {
     customers,
     customerSummary,
+    customerPagination,
     loadCustomers,
+    updateCustomerDetails,
+    deleteCustomerRecord,
     fetchCustomerHistory,
     fetchAllCustomersHistory,
     showToast,
   } = useAdmin();
 
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [historyByCustomer, setHistoryByCustomer] = useState({});
   const [loadingHistoryId, setLoadingHistoryId] = useState('');
   const [exportingPdf, setExportingPdf] = useState('');
+  const [editingCustomer, setEditingCustomer] = useState(null);
+  const [editForm, setEditForm] = useState({
+    name: '',
+    orderUpdatesConsent: true,
+    marketingConsent: false,
+    spiceLevel: '',
+    dietaryNotes: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
-    loadCustomers().catch(() => {});
-  }, [loadCustomers]);
+    loadCustomers(search, { page, limit: 25 }).catch(() => {});
+  }, [loadCustomers, page, search]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await loadCustomers();
+      await loadCustomers(search, { page, limit: 25 });
       if (expandedId) {
         const res = await fetchCustomerHistory(expandedId);
         setHistoryByCustomer((prev) => ({
@@ -65,7 +81,7 @@ export default function CustomersPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [expandedId, fetchCustomerHistory, loadCustomers, showToast]);
+  }, [expandedId, fetchCustomerHistory, loadCustomers, page, search, showToast]);
 
   const filteredCustomers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -81,6 +97,54 @@ export default function CustomersPage() {
       return nameMatch || mobMatch;
     });
   }, [customers, search]);
+
+  const handleOpenEdit = (customer) => {
+    setEditingCustomer(customer);
+    setEditForm({
+      name: customer.name || '',
+      orderUpdatesConsent: customer.orderUpdatesConsent !== false,
+      marketingConsent: Boolean(customer.marketingConsent),
+      spiceLevel: customer.preferences?.spiceLevel || '',
+      dietaryNotes: customer.preferences?.dietaryNotes || '',
+    });
+  };
+
+  const handleSaveCustomerEdit = async (e) => {
+    e.preventDefault();
+    if (!editingCustomer) return;
+    setSavingEdit(true);
+    try {
+      await updateCustomerDetails(editingCustomer._id, {
+        name: editForm.name,
+        orderUpdatesConsent: editForm.orderUpdatesConsent,
+        marketingConsent: editForm.marketingConsent,
+        preferences: {
+          spiceLevel: editForm.spiceLevel,
+          dietaryNotes: editForm.dietaryNotes,
+        },
+      });
+      setEditingCustomer(null);
+    } catch (err) {
+      showToast(err.message || 'Unable to update customer record.', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteCustomerPii = async (customer) => {
+    const ok = window.confirm(
+      `Erase personal details for "${customer.name}" (${customer.mobileNumber})?\n\nThis removes the customer profile and anonymizes personal name/mobile on linked orders while preserving billing totals for accounting.`
+    );
+    if (!ok) return;
+    try {
+      await deleteCustomerRecord(customer._id);
+      if (expandedId === customer._id) {
+        setExpandedId(null);
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to delete customer PII.', 'error');
+    }
+  };
 
   const handleToggleExpand = async (customer) => {
     const cid = customer._id;
@@ -380,6 +444,22 @@ export default function CustomersPage() {
                             >
                               <Download size={13} /> PDF
                             </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => handleOpenEdit(customer)}
+                              title={`Edit consent or details for ${customer.name}`}
+                            >
+                              <Pencil size={13} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-sm"
+                              onClick={() => handleDeleteCustomerPii(customer)}
+                              title={`Erase PII for ${customer.name}`}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -407,6 +487,19 @@ export default function CustomersPage() {
                                   First Order: {formatOrderDateTime(customer.firstOrderDate)} • Last Order:{' '}
                                   {formatOrderDateTime(customer.lastOrderDate)} • {customer.totalOrders} Order(s) • Total{' '}
                                   {formatCurrency(customer.totalAmountSpent)}
+                                </div>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.4rem' }}>
+                                  <span className={`badge ${customer.orderUpdatesConsent !== false ? 'badge-available' : 'badge-silver'}`}>
+                                    <ShieldCheck size={11} /> Order Updates: {customer.orderUpdatesConsent !== false ? 'Yes' : 'No'}
+                                  </span>
+                                  <span className={`badge ${customer.marketingConsent ? 'badge-available' : 'badge-silver'}`}>
+                                    Marketing Opt-In: {customer.marketingConsent ? 'Yes' : 'No'}
+                                  </span>
+                                  {customer.preferences?.dietaryNotes ? (
+                                    <span className="badge badge-silver">
+                                      Pref: {customer.preferences.dietaryNotes}
+                                    </span>
+                                  ) : null}
                                 </div>
                               </div>
                               <button
@@ -472,6 +565,21 @@ export default function CustomersPage() {
                                         <strong style={{ color: 'var(--brand-navy)', fontSize: '0.96rem' }}>
                                           {formatCurrency(ord.totalAmount)}
                                         </strong>
+                                        {Number(ord.originalSubtotalAmount || 0) > Number(ord.totalAmount || 0) && (
+                                          <span style={{ marginLeft: '0.35rem', color: 'var(--text-muted)', textDecoration: 'line-through', fontSize: '0.78rem' }}>
+                                            {formatCurrency(ord.originalSubtotalAmount)}
+                                          </span>
+                                        )}
+                                        {Number(ord.productOfferDiscountAmount || 0) > 0 && (
+                                          <span style={{ marginLeft: '0.4rem', color: '#15803d', fontSize: '0.78rem', fontWeight: 600 }}>
+                                            Offer -{formatCurrency(ord.productOfferDiscountAmount)}
+                                          </span>
+                                        )}
+                                        {Number(ord.couponDiscountAmount || 0) > 0 && (
+                                          <span style={{ marginLeft: '0.4rem', color: '#15803d', fontSize: '0.78rem', fontWeight: 600 }}>
+                                            {ord.appliedCoupon?.code || 'COUPON'} -{formatCurrency(ord.couponDiscountAmount)}
+                                          </span>
+                                        )}
                                       </div>
                                       <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                                         <span className="badge badge-silver">{ord.paymentMethod}</span>
@@ -492,8 +600,125 @@ export default function CustomersPage() {
               </tbody>
             </table>
           </div>
+
+          {customerPagination?.totalPages > 1 ? (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '0.75rem 1.15rem',
+                borderTop: '1px solid var(--border-default)',
+                fontSize: '0.82rem',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span>
+                Page {customerPagination.page} of {customerPagination.totalPages} ({customerPagination.total} total)
+              </span>
+              <div style={{ display: 'flex', gap: '0.45rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={page >= customerPagination.totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
+
+      {editingCustomer ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 1200,
+          }}
+        >
+          <form
+            onSubmit={handleSaveCustomerEdit}
+            className="card"
+            style={{ width: '100%', maxWidth: 460, padding: '1.35rem', display: 'grid', gap: '0.9rem' }}
+          >
+            <h3 style={{ margin: 0, fontFamily: 'var(--font-heading)', color: 'var(--brand-navy)' }}>
+              Edit Customer Details &amp; Consent
+            </h3>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              Mobile Number: <strong>{editingCustomer.mobileNumber}</strong> (unique identifier)
+            </div>
+            <div>
+              <label htmlFor="edit-cust-name" className="form-label">Customer Name</label>
+              <input
+                id="edit-cust-name"
+                type="text"
+                className="input-field"
+                value={editForm.name}
+                onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-cust-notes" className="form-label">Dietary / Preference Notes</label>
+              <input
+                id="edit-cust-notes"
+                type="text"
+                className="input-field"
+                placeholder="e.g. Less spicy, no peanuts"
+                value={editForm.dietaryNotes}
+                onChange={(e) => setEditForm((f) => ({ ...f, dietaryNotes: e.target.value }))}
+              />
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={editForm.orderUpdatesConsent}
+                onChange={(e) => setEditForm((f) => ({ ...f, orderUpdatesConsent: e.target.checked }))}
+              />
+              Consent for Order Status &amp; Billing Receipts
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={editForm.marketingConsent}
+                onChange={(e) => setEditForm((f) => ({ ...f, marketingConsent: e.target.checked }))}
+              />
+              Promotional / Marketing Offers Opt-In
+            </label>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.4rem' }}>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setEditingCustomer(null)}
+                disabled={savingEdit}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary btn-sm" disabled={savingEdit}>
+                {savingEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

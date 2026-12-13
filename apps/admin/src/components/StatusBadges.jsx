@@ -4,6 +4,13 @@ import { AVAILABILITY } from '../../../../shared/constants/availability.js';
 import { normalizeOrderStatus, ORDER_STATUS } from '../../../../shared/constants/orderStatus.js';
 
 export function AvailabilityBadge({ availability }) {
+  if (availability === AVAILABILITY.OUT_OF_STOCK) {
+    return (
+      <span className="badge badge-unavailable">
+        <XCircle size={12} /> Out of Stock
+      </span>
+    );
+  }
   if (availability === AVAILABILITY.UNAVAILABLE) {
     return (
       <span className="badge badge-unavailable">

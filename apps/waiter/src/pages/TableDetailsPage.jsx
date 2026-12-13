@@ -15,7 +15,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { AVAILABILITY } from '../../../../shared/constants/availability.js';
+import { AVAILABILITY, AVAILABILITY_LABELS, isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
 import { ORDER_STATUS, ORDER_STATUS_LABELS } from '../../../../shared/constants/orderStatus.js';
 import { TABLE_ENGAGEMENT_LABELS } from '../../../../shared/constants/tables.js';
 import {
@@ -161,7 +161,7 @@ export default function TableDetailsPage() {
   const offerSavings = Math.max(0, originalSubtotal - cartTotal);
 
   const adjustQty = (prod, delta) => {
-    if (delta > 0 && prod.availability === AVAILABILITY.UNAVAILABLE) {
+    if (delta > 0 && isOrderBlockedAvailability(prod.availability)) {
       showToast(`${prod.productName} is currently unavailable.`, 'warning');
       return;
     }
@@ -621,7 +621,7 @@ export default function TableDetailsPage() {
           <div className="menu-cards-grid">
             {filteredProducts.map((prod) => {
               const qty = Number(cartMap[prod._id] || 0);
-              const unavailable = prod.availability === AVAILABILITY.UNAVAILABLE;
+              const unavailable = isOrderBlockedAvailability(prod.availability);
               const effectivePrice = Number(prod.effectivePrice ?? prod.price);
               return (
                 <article
@@ -629,7 +629,7 @@ export default function TableDetailsPage() {
                   className={`waiter-product-card ${unavailable ? 'waiter-product-card--unavailable' : ''}`}
                 >
                   <img
-                    src={resolveImageUrl(prod.imageUrl, API_BASE_URL)}
+                    src={resolveImageUrl(prod.imageUrl || '/assets/food/fried-rice.svg', API_BASE_URL)}
                     alt={prod.productName}
                     className="waiter-product-card__img"
                     loading="lazy"
@@ -651,7 +651,7 @@ export default function TableDetailsPage() {
                             color: unavailable ? '#991b1b' : '#065f46',
                           }}
                         >
-                          {prod.availability}
+                          {AVAILABILITY_LABELS[prod.availability] || prod.availability}
                         </span>
                       </div>
                     </div>

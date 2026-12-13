@@ -21,6 +21,7 @@ export async function apiRequest(path, options = {}) {
   if (!response.ok || payload.ok === false) {
     const err = new Error(payload.message || `API request failed (${response.status})`);
     err.status = response.status;
+    err.details = payload.details || null;
     throw err;
   }
 
@@ -31,8 +32,10 @@ export function createRealtimeSocket() {
   return io(API_BASE_URL, {
     transports: ['websocket', 'polling'],
     autoConnect: true,
-    reconnectionAttempts: 2,
-    reconnectionDelay: 2000,
-    timeout: 5000,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1500,
+    reconnectionDelayMax: 8000,
+    timeout: 10000,
   });
 }

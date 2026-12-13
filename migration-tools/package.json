@@ -1,0 +1,15 @@
+{
+  "name": "althaf-mysql-to-mongodb-migration",
+  "version": "1.0.0",
+  "description": "Standalone archival tool to back up & migrate ALTAF FOOD COURT data from MySQL to MongoDB Atlas",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node migrateMysqlToMongo.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "mongoose": "^8.9.5",
+    "mysql2": "^3.22.0"
+  }
+}

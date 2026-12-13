@@ -239,13 +239,45 @@ export default function LiveOrdersPage() {
                   ) : null}
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: '1.1rem', color: 'var(--color-burgundy-dark)' }}>{formatCurrency(order.totalAmount)}</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
+                    <strong style={{ fontSize: '1.1rem', color: 'var(--color-burgundy-dark)' }}>{formatCurrency(order.totalAmount)}</strong>
+                    {Number(order.originalSubtotalAmount || 0) > Number(order.totalAmount || 0) && (
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textDecoration: 'line-through' }}>
+                        {formatCurrency(order.originalSubtotalAmount)}
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', gap: '0.4rem' }}>
                     <span className="badge badge-silver">{order.paymentMethod}</span>
                     <PaymentStatusBadge status={order.paymentStatus} />
                   </div>
                 </div>
+                {(Number(order.productOfferDiscountAmount || 0) > 0 ||
+                  Number(order.couponDiscountAmount || 0) > 0) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '0.35rem',
+                      marginTop: '0.35rem',
+                      fontSize: '0.75rem',
+                      color: '#15803d',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {Number(order.productOfferDiscountAmount || 0) > 0 && (
+                      <span className="badge badge-available" style={{ fontSize: '0.7rem' }}>
+                        Offer -{formatCurrency(order.productOfferDiscountAmount)}
+                      </span>
+                    )}
+                    {Number(order.couponDiscountAmount || 0) > 0 && (
+                      <span className="badge badge-available" style={{ fontSize: '0.7rem' }}>
+                        {order.appliedCoupon?.code || 'COUPON'} -{formatCurrency(order.couponDiscountAmount)}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.7rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {isNewOrPending ? (

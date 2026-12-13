@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  bulkManageProducts,
   createProduct,
   deleteProduct,
   getProductById,
@@ -16,6 +17,7 @@ const router = Router();
 
 router.use(requireDatabase);
 router.get('/', listProducts);
+router.post('/bulk', requireAuth, requireAdminRole, bulkManageProducts);
 router.get('/:id', getProductById);
 router.post('/', requireAuth, requireAdminRole, uploadSingleImage, createProduct);
 router.put('/:id', requireAuth, requireAdminRole, uploadSingleImage, updateProduct);

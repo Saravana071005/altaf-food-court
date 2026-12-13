@@ -137,6 +137,15 @@ export default function OrderSuccessPage() {
     const socket = createRealtimeSocket();
     const normalizedTarget = targetCode.startsWith('#') ? targetCode : `#${targetCode}`;
 
+    const subscribeToOrder = () => {
+      if (!active) return;
+      socket.emit('order:subscribe', {
+        orderCode: normalizedTarget,
+        orderId: orderRef.current?._id || undefined,
+      });
+      fetchLatestOrder(abortController.signal);
+    };
+
     const handleOrderUpdated = (payload) => {
       const incoming = payload?.order;
       if (!incoming || !active) return;
@@ -152,7 +161,13 @@ export default function OrderSuccessPage() {
       }
     };
 
+    socket.on('connect', subscribeToOrder);
+    socket.on('order_updated', handleOrderUpdated);
     socket.on('order:updated', handleOrderUpdated);
+
+    if (socket.connected) {
+      subscribeToOrder();
+    }
 
     const pollTimer = window.setInterval(() => {
       if (!active) return;
@@ -162,6 +177,8 @@ export default function OrderSuccessPage() {
     return () => {
       active = false;
       abortController.abort();
+      socket.off('connect', subscribeToOrder);
+      socket.off('order_updated', handleOrderUpdated);
       socket.off('order:updated', handleOrderUpdated);
       socket.disconnect();
       window.clearInterval(pollTimer);
@@ -351,7 +368,18 @@ export default function OrderSuccessPage() {
             ) : null}
             {order.items.map((i, idx) => (
               <div key={`${i.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', marginBottom: 4, color: 'var(--text-primary)' }}>
-                <span>{i.productName} × {i.quantity} ({formatCurrency(i.unitPrice)} each)</span>
+                <span>
+                  {i.productName} × {i.quantity} (
+                  {i.originalUnitPrice && Number(i.originalUnitPrice) > Number(i.unitPrice) ? (
+                    <>
+                      <s style={{ color: 'var(--text-secondary)', marginRight: 4 }}>{formatCurrency(i.originalUnitPrice)}</s>
+                      {formatCurrency(i.unitPrice)}
+                    </>
+                  ) : (
+                    formatCurrency(i.unitPrice)
+                  )}{' '}
+                  each)
+                </span>
                 <strong>{formatCurrency(i.lineTotal)}</strong>
               </div>
             ))}
@@ -360,10 +388,43 @@ export default function OrderSuccessPage() {
                 <strong style={{ color: 'var(--brand-navy)' }}>Note:</strong> {order.customerNote}
               </div>
             ) : null}
-            <div className="summary-line" style={{ marginTop: 8, borderTop: '1px solid var(--border-default)' }}>
+            {Number(order.productOfferDiscountAmount || 0) > 0 ? (
+              <>
+                <div className="summary-line" style={{ marginTop: 8, borderTop: '1px solid var(--border-default)' }}>
+                  <span>Original Subtotal</span>
+                  <span>{formatCurrency(order.originalSubtotalAmount ?? order.subtotalAmount)}</span>
+                </div>
+                <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 600 }}>
+                  <span>Product Offer Discount</span>
+                  <span>−{formatCurrency(order.productOfferDiscountAmount)}</span>
+                </div>
+              </>
+            ) : null}
+            <div
+              className="summary-line"
+              style={
+                Number(order.productOfferDiscountAmount || 0) > 0
+                  ? undefined
+                  : { marginTop: 8, borderTop: '1px solid var(--border-default)' }
+              }
+            >
               <span>Subtotal</span>
               <span>{formatCurrency(order.subtotalAmount ?? order.totalAmount)}</span>
             </div>
+            {Number(order.couponDiscountAmount || 0) > 0 ? (
+              <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 600 }}>
+                <span>
+                  Coupon Applied ({order.appliedCoupon?.code || 'COUPON'})
+                </span>
+                <span>−{formatCurrency(order.couponDiscountAmount)}</span>
+              </div>
+            ) : null}
+            {Number(order.totalSavingsAmount || 0) > 0 ? (
+              <div className="summary-line" style={{ color: 'var(--status-available-text)', fontWeight: 700 }}>
+                <span>Total Savings</span>
+                <span>{formatCurrency(order.totalSavingsAmount)}</span>
+              </div>
+            ) : null}
             <div className="summary-line">
               <span>Charges / Tax</span>
               <span>{formatCurrency(order.taxAmount || 0)}</span>

@@ -138,9 +138,9 @@ export const getWaiterTableDetails = asyncHandler(async (req, res) => {
   const [monitoring, categories, products, tableOrders] = await Promise.all([
     buildMonitoringPayload({ waiterUserId: isAdmin ? null : req.user.id }),
     Category.find({ isActive: true }).sort({ sortOrder: 1, name: 1 }).lean(),
-    Product.find({ isVisible: { $ne: false } })
+    Product.find({ isVisible: { $ne: false }, isDeleted: { $ne: true } })
       .populate('categoryId', 'name slug sortOrder')
-      .sort({ productName: 1 })
+      .sort({ displayOrder: 1, productName: 1 })
       .lean(),
     Order.find({ tableNumber })
       .sort({ createdAt: -1, _id: -1 })

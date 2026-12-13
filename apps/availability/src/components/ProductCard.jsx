@@ -26,7 +26,7 @@ export default function ProductCard({ product, onSelect }) {
     >
       <div className="dish-card__media">
         <img
-          src={resolveImageUrl(product.imageUrl, API_BASE_URL)}
+          src={resolveImageUrl(product.imageUrl || '/assets/food/fried-rice.svg', API_BASE_URL)}
           alt={product.productName}
           loading="lazy"
           decoding="async"

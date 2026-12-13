@@ -1,24 +1,35 @@
 {
   "name": "altaf-food-court",
   "version": "2.0.0",
-  "description": "ALTAF FOOD COURT — Monorepo with 3 Independent React+Vite Apps and 1 Shared Node.js/MongoDB/Cloudinary Backend",
+  "description": "ALTHAF FOOD COURT — Windows Desktop Admin EXE, Admin Website & Public Availability sharing one MongoDB Atlas Database",
   "private": true,
   "workspaces": [
     "apps/admin",
     "apps/ordering",
+    "apps/waiter",
     "apps/availability",
-    "backend"
+    "apps/desktop",
+    "backend",
+    "public-availability-api"
   ],
   "scripts": {
     "dev:backend": "npm --workspace=backend run dev",
     "dev:admin": "npm --workspace=apps/admin run dev",
     "dev:ordering": "npm --workspace=apps/ordering run dev",
     "dev:availability": "npm --workspace=apps/availability run dev",
+    "dev:waiter": "npm --workspace=apps/waiter run dev",
+    "dev:public-api": "npm --workspace=public-availability-api run dev",
+    "dev:desktop": "npm --workspace=apps/desktop run start",
     "start:backend": "npm --workspace=backend run start",
-    "check:backend": "npm --workspace=backend run check",
+    "check:backend": "npm run verify:deps && npm --workspace=backend run check && npm --workspace=public-availability-api run check",
+    "verify:deps": "npm --workspace=apps/desktop run verify:deps",
+    "backup:mongo": "npm --workspace=backend run backup:mongo",
+    "restore:mongo": "npm --workspace=backend run restore:mongo",
     "build:admin": "npm --workspace=apps/admin run build",
     "build:ordering": "npm --workspace=apps/ordering run build",
+    "build:waiter": "npm --workspace=apps/waiter run build",
     "build:availability": "npm --workspace=apps/availability run build",
-    "build:all": "npm run build:admin && npm run build:ordering && npm run build:availability"
+    "build:all": "npm run verify:deps && npm run build:admin && npm run build:ordering && npm run build:waiter && npm run build:availability",
+    "build:exe": "npm run verify:deps && npm run build:admin && npm --workspace=apps/desktop run dist:win"
   }
 }

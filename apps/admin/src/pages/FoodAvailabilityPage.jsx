@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Database, Search } from 'lucide-react';
 import { AVAILABILITY } from '../../../../shared/constants/availability.js';
 import { formatCurrency, resolveImageUrl } from '../../../../shared/utils/formatters.js';
 import { API_BASE_URL } from '../api/client';
@@ -34,10 +34,15 @@ export default function FoodAvailabilityPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select className="select-field" style={{ width: 'auto', minWidth: 165 }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
-          <option value="ALL">All Categories</option>
-          {categories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
-        </select>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <select className="select-field" style={{ width: 'auto', minWidth: 165 }} value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+            <option value="ALL">All Categories</option>
+            {categories.map((c) => <option key={c._id} value={c._id}>{c.name}</option>)}
+          </select>
+          <span className="badge badge-navy" style={{ padding: '0.45rem 0.75rem' }}>
+            <Database size={13} /> Shared MongoDB Atlas — Live Sync
+          </span>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: '1rem' }}>

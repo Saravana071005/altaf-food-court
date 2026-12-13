@@ -81,17 +81,8 @@ export const markOrderPaymentPaid = asyncHandler(async (req, res) => {
     }
 
     const now = new Date();
-    const nextOrderStatus = [ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(currentStatus)
-      ? ORDER_STATUS.ACCEPTED
-      : currentStatus;
-
     orderDoc.paymentStatus = PAYMENT_STATUS.PAID;
     orderDoc.paidAt = orderDoc.paidAt || now;
-    orderDoc.orderStatus = nextOrderStatus;
-    if ([ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(currentStatus)) {
-      orderDoc.acceptedAt = orderDoc.acceptedAt || now;
-    }
-
     await orderDoc.save(opts);
 
     if (orderDoc.tableNumber) {

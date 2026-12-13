@@ -64,9 +64,9 @@ export const getPublicAvailability = asyncHandler(async (req, res) => {
       .select('_id name slug sortOrder')
       .sort({ sortOrder: 1, name: 1 })
       .lean(),
-    Product.find({ isVisible: true })
-      .select('_id productId productName description categoryId price offer availability isVeg imageUrl updatedAt')
-      .sort({ createdAt: -1 })
+    Product.find({ isVisible: true, isDeleted: { $ne: true } })
+      .select('_id productId productName description categoryId price offer availability isVeg imageUrl displayOrder updatedAt')
+      .sort({ displayOrder: 1, createdAt: -1 })
       .lean(),
     Setting.findOne({ key: 'restaurant' })
       .select('restaurantName tagline address phone openingHours')
@@ -86,6 +86,7 @@ export const getPublicAvailability = asyncHandler(async (req, res) => {
     total: products.length,
     available: products.filter((p) => p.availability === AVAILABILITY.AVAILABLE).length,
     limited: products.filter((p) => p.availability === AVAILABILITY.LIMITED).length,
+    outOfStock: products.filter((p) => p.availability === AVAILABILITY.OUT_OF_STOCK).length,
     unavailable: products.filter((p) => p.availability === AVAILABILITY.UNAVAILABLE).length,
   };
 

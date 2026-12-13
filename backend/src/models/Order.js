@@ -230,6 +230,15 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    acceptedByAdminId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    kitchenSentAt: {
+      type: Date,
+      default: null,
+    },
     preparingAt: {
       type: Date,
       default: null,

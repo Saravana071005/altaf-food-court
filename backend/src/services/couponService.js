@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { AVAILABILITY } from '../constants/availability.js';
+import { AVAILABILITY, isOrderBlockedAvailability } from '../constants/availability.js';
 import { COUPON_STATUS } from '../constants/coupon.js';
 import { ORDER_STATUS } from '../constants/orderStatus.js';
 import { Coupon } from '../models/Coupon.js';
@@ -75,15 +75,19 @@ export async function resolveCartProductsAndBasePricing(
     if (!product) {
       throw Object.assign(new Error(`Product ${key} could not be found.`), { statusCode: 404 });
     }
-    if (rejectUnavailable && !product.isVisible) {
+    if (rejectUnavailable && (product.isDeleted || !product.isVisible)) {
       throw Object.assign(
         new Error('One of the selected menu items is no longer available.'),
         { statusCode: 400 }
       );
     }
-    if (rejectUnavailable && product.availability === AVAILABILITY.UNAVAILABLE) {
+    if (rejectUnavailable && isOrderBlockedAvailability(product.availability)) {
       throw Object.assign(
-        new Error(`"${product.productName}" is currently UNAVAILABLE and cannot be ordered.`),
+        new Error(
+          `"${product.productName}" is currently ${
+            product.availability === AVAILABILITY.OUT_OF_STOCK ? 'OUT OF STOCK' : 'UNAVAILABLE'
+          } and cannot be ordered.`
+        ),
         { statusCode: 409 }
       );
     }

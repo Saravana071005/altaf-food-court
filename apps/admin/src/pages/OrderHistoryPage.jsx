@@ -91,7 +91,27 @@ export default function OrderHistoryPage() {
                       <span className="badge badge-silver" style={{ marginTop: 2 }}>{formatOrderType(ord.orderType)}</span>
                     </td>
                     <td>{ord.items.map((i) => `${i.productName} ×${i.quantity} (${formatCurrency(i.unitPrice)})`).join(', ')}</td>
-                    <td><strong>{formatCurrency(ord.totalAmount)}</strong></td>
+                    <td>
+                      <strong>{formatCurrency(ord.totalAmount)}</strong>
+                      {(Number(ord.productOfferDiscountAmount || 0) > 0 ||
+                        Number(ord.couponDiscountAmount || 0) > 0) && (
+                        <div style={{ fontSize: '0.74rem', color: '#15803d', marginTop: '0.15rem' }}>
+                          {Number(ord.originalSubtotalAmount || 0) > Number(ord.totalAmount || 0) && (
+                            <span style={{ color: 'var(--text-muted)', textDecoration: 'line-through', marginRight: '0.35rem' }}>
+                              {formatCurrency(ord.originalSubtotalAmount)}
+                            </span>
+                          )}
+                          {Number(ord.productOfferDiscountAmount || 0) > 0 && (
+                            <span>Offer -{formatCurrency(ord.productOfferDiscountAmount)} </span>
+                          )}
+                          {Number(ord.couponDiscountAmount || 0) > 0 && (
+                            <span>
+                              ({ord.appliedCoupon?.code || 'COUPON'} -{formatCurrency(ord.couponDiscountAmount)})
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <span style={{ marginRight: 6, fontSize: '0.78rem', fontWeight: 700 }}>{ord.paymentMethod}</span>
                       <PaymentStatusBadge status={ord.paymentStatus} />

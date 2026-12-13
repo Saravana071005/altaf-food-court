@@ -18,9 +18,9 @@ const STATUS_FILTERS = [
 ];
 
 function matchesStatus(product, filter) {
-  if (filter === 'available') return product.availability !== AVAILABILITY.UNAVAILABLE;
+  if (filter === 'available') return !isOutOfStock(product);
   if (filter === 'limited') return product.availability === AVAILABILITY.LIMITED;
-  if (filter === 'unavailable') return product.availability === AVAILABILITY.UNAVAILABLE;
+  if (filter === 'unavailable') return isOutOfStock(product);
   return true;
 }
 
@@ -83,8 +83,8 @@ export default function FoodAvailabilitySection({
           .includes(q)
       );
     });
-    // Available dishes first, Not Available last while preserving backend sort order
-    const rank = (p) => (p.availability === AVAILABILITY.UNAVAILABLE ? 1 : 0);
+    // Available dishes first, Not Available / Out of Stock last while preserving backend sort order
+    const rank = (p) => (isOutOfStock(p) ? 1 : 0);
     return list
       .map((p, i) => [p, i])
       .sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1])

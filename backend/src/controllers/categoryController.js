@@ -26,13 +26,18 @@ export const listCategories = asyncHandler(async (req, res) => {
   const [categories, productCounts] = await Promise.all([
     Category.find().sort({ sortOrder: 1, name: 1 }).lean(),
     Product.aggregate([
+      { $match: { isDeleted: { $ne: true } } },
       {
         $group: {
           _id: '$categoryId',
           total: { $sum: 1 },
           available: {
             $sum: {
-              $cond: [{ $ne: ['$availability', AVAILABILITY.UNAVAILABLE] }, 1, 0],
+              $cond: [
+                { $not: [{ $in: ['$availability', [AVAILABILITY.UNAVAILABLE, AVAILABILITY.OUT_OF_STOCK]] }] },
+                1,
+                0,
+              ],
             },
           },
         },
@@ -184,7 +189,10 @@ export const deleteCategory = asyncHandler(async (req, res) => {
       throw Object.assign(new Error('Category not found.'), { statusCode: 404 });
     }
 
-    const productCount = await Product.countDocuments({ categoryId: existing._id }).session(session);
+    const productCount = await Product.countDocuments({
+      categoryId: existing._id,
+      isDeleted: { $ne: true },
+    }).session(session);
     if (productCount > 0) {
       throw Object.assign(
         new Error(

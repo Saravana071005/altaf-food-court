@@ -70,8 +70,27 @@ function pickFresherOrder(current, incoming) {
 }
 
 function mergeOrdersSnapshot(prevOrders, incomingList) {
+  const now = Date.now();
   const prevMap = new Map(prevOrders.map((o) => [o._id, o]));
-  return incomingList.map((inc) => pickFresherOrder(prevMap.get(inc._id), inc));
+  const incomingIds = new Set();
+  const merged = incomingList.map((inc) => {
+    incomingIds.add(inc._id);
+    return pickFresherOrder(prevMap.get(inc._id), inc);
+  });
+
+  // Preserve freshly received socket orders that may predate an in-flight GET /api/orders response
+  for (const prev of prevOrders) {
+    if (
+      prev?._id &&
+      !incomingIds.has(prev._id) &&
+      prev._realtimeReceivedAt &&
+      now - prev._realtimeReceivedAt < 15000
+    ) {
+      merged.unshift(prev);
+    }
+  }
+
+  return merged;
 }
 
 function upsertSingleOrder(prevOrders, incomingOrder) {
@@ -90,6 +109,8 @@ export function AdminProvider({ children }) {
   const [authChecking, setAuthChecking] = useState(true);
   const [loadingData, setLoadingData] = useState(false);
   const [apiError, setApiError] = useState('');
+  const [realtimeStatus, setRealtimeStatus] = useState('connecting');
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -98,12 +119,36 @@ export function AdminProvider({ children }) {
   const [settings, setSettings] = useState(null);
   const [health, setHealth] = useState(null);
   const [chefAccounts, setChefAccounts] = useState([]);
+  const [waiterAccounts, setWaiterAccounts] = useState([]);
+  const [tableMonitoring, setTableMonitoring] = useState({
+    tables: [],
+    waiters: [],
+    recentEvents: [],
+    generatedAt: null,
+  });
+  const [waiterQrCodes, setWaiterQrCodes] = useState([]);
+  const [customerQrCodes, setCustomerQrCodes] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [customerSummary, setCustomerSummary] = useState({
     totalCustomers: 0,
     totalOrders: 0,
     totalRevenue: 0,
     repeatCustomers: 0,
+  });
+  const [customerPagination, setCustomerPagination] = useState({
+    page: 1,
+    limit: 25,
+    total: 0,
+    totalPages: 1,
+  });
+  const [coupons, setCoupons] = useState([]);
+  const [couponSummary, setCouponSummary] = useState({
+    totalCoupons: 0,
+    activeCoupons: 0,
+    expiredCoupons: 0,
+    inactiveCoupons: 0,
+    totalUsage: 0,
+    totalDiscountGiven: 0,
   });
   const [toasts, setToasts] = useState([]);
   const ordersPollInFlightRef = useRef(false);
@@ -130,8 +175,8 @@ export function AdminProvider({ children }) {
     }
   }, []);
 
-  const refreshAllData = useCallback(async () => {
-    if (!getAuthToken() || !user) return;
+  const refreshAllData = useCallback(async ({ notify = false } = {}) => {
+    if (!getAuthToken() || !user) return false;
     const role = normalizeUserRole(user.role);
     setLoadingData(true);
     setApiError('');
@@ -147,24 +192,46 @@ export function AdminProvider({ children }) {
           .filter((o) => CHEF_VISIBLE_STATUSES.includes(o.orderStatus));
         setOrders(normalized);
         setHealth(hlth);
-        return;
+        if (notify) {
+          showToast('Kitchen orders synced with MongoDB Atlas.', 'success');
+        }
+        return true;
       }
 
-      const [prods, cats, ords, tbls, sett, hlth, custData] = await Promise.all([
+      const [
+        prods,
+        cats,
+        ords,
+        tbls,
+        monitoringData,
+        sett,
+        hlth,
+        custData,
+        coupData,
+        chefsList,
+        waitersList,
+      ] = await Promise.all([
         apiRequest('/api/products?includeHidden=true'),
         apiRequest('/api/categories'),
         apiRequest('/api/orders'),
         apiRequest('/api/tables'),
+        apiRequest('/api/tables/monitoring').catch(() => null),
         apiRequest('/api/settings'),
         apiRequest('/api/health'),
         apiRequest('/api/customers').catch(() => null),
+        apiRequest('/api/coupons').catch(() => null),
+        apiRequest('/api/auth/chefs'),
+        apiRequest('/api/auth/waiters'),
       ]);
       setProducts(prods);
       setCategories(cats);
       setOrders((prev) => mergeOrdersSnapshot(prev, ords));
       setTables(tbls);
+      if (monitoringData) setTableMonitoring(monitoringData);
       setSettings(sett);
       setHealth(hlth);
+      if (Array.isArray(chefsList)) setChefAccounts(chefsList);
+      if (Array.isArray(waitersList)) setWaiterAccounts(waitersList);
       if (custData) {
         setCustomers(custData.customers || []);
         setCustomerSummary(
@@ -176,12 +243,34 @@ export function AdminProvider({ children }) {
           }
         );
       }
+      if (coupData) {
+        setCoupons(coupData.coupons || []);
+        setCouponSummary(
+          coupData.summary || {
+            totalCoupons: 0,
+            activeCoupons: 0,
+            expiredCoupons: 0,
+            inactiveCoupons: 0,
+            totalUsage: 0,
+            totalDiscountGiven: 0,
+          }
+        );
+      }
+      if (notify) {
+        showToast('Synced orders, menu & staff accounts from MongoDB Atlas.', 'success');
+      }
+      return true;
     } catch (err) {
-      setApiError(err.message || 'Unable to load restaurant data from shared backend.');
+      const msg = err.message || 'Unable to sync data from shared MongoDB Atlas backend.';
+      setApiError(msg);
+      if (notify) {
+        showToast(`Sync failed: ${msg}`, 'error');
+      }
+      return false;
     } finally {
       setLoadingData(false);
     }
-  }, [user]);
+  }, [user, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -262,6 +351,7 @@ export function AdminProvider({ children }) {
         setOrders((prev) => prev.filter((o) => o._id !== payload.orderId));
       };
 
+      socket.on('connect', pollKitchen);
       socket.on('kitchen:order:updated', handleKitchenOrderUpdated);
       socket.on('kitchen:order:removed', handleKitchenOrderRemoved);
 
@@ -269,6 +359,7 @@ export function AdminProvider({ children }) {
 
       return () => {
         mounted = false;
+        socket.off('connect', pollKitchen);
         socket.off('kitchen:order:updated', handleKitchenOrderUpdated);
         socket.off('kitchen:order:removed', handleKitchenOrderRemoved);
         socket.disconnect();
@@ -290,9 +381,14 @@ export function AdminProvider({ children }) {
         })
         .catch(() => {});
     const reloadTables = () =>
-      apiRequest('/api/tables')
-        .then((data) => {
-          if (mounted) setTables(data);
+      Promise.all([
+        apiRequest('/api/tables'),
+        apiRequest('/api/tables/monitoring').catch(() => null),
+      ])
+        .then(([data, mon]) => {
+          if (!mounted) return;
+          if (data) setTables(data);
+          if (mon) setTableMonitoring(mon);
         })
         .catch(() => {});
     const reloadOrdersAndTables = async () => {
@@ -300,9 +396,10 @@ export function AdminProvider({ children }) {
       ordersPollInFlightRef.current = true;
       const startEpoch = orderMutationEpochRef.current;
       try {
-        const [ords, tbls] = await Promise.all([
+        const [ords, tbls, mon] = await Promise.all([
           apiRequest('/api/orders'),
           apiRequest('/api/tables'),
+          apiRequest('/api/tables/monitoring').catch(() => null),
         ]);
         if (!mounted) return;
         setOrders((prev) =>
@@ -311,6 +408,8 @@ export function AdminProvider({ children }) {
             : mergeOrdersSnapshot(prev, ords)
         );
         setTables(tbls);
+        if (mon) setTableMonitoring(mon);
+        setLastSyncedAt(new Date().toISOString());
       } catch {
         // retain current state cleanly
       } finally {
@@ -318,19 +417,38 @@ export function AdminProvider({ children }) {
       }
     };
 
+    const toastedOrderIds = new Set();
+
     const handleOrderCreated = (payload) => {
-      if (payload?.order && mounted) {
-        setOrders((prev) => upsertSingleOrder(prev, payload.order));
+      if (!mounted) return;
+      orderMutationEpochRef.current += 1;
+      if (payload?.order) {
+        const stampedOrder = {
+          ...payload.order,
+          _realtimeReceivedAt: Date.now(),
+        };
+        setOrders((prev) => upsertSingleOrder(prev, stampedOrder));
         reloadTables();
+        const oid = String(payload.order._id || payload.order.orderCode || '');
+        if (oid && !toastedOrderIds.has(oid)) {
+          toastedOrderIds.add(oid);
+          showToast(`New customer order ${payload.order.orderCode || ''} received!`.trim(), 'info');
+        }
       } else {
         reloadOrdersAndTables();
+        showToast('New customer order received!', 'info');
       }
-      showToast('New customer order received!', 'info');
     };
 
     const handleOrderUpdated = (payload) => {
-      if (payload?.order && mounted) {
-        setOrders((prev) => upsertSingleOrder(prev, payload.order));
+      if (!mounted) return;
+      orderMutationEpochRef.current += 1;
+      if (payload?.order) {
+        const stampedOrder = {
+          ...payload.order,
+          _realtimeReceivedAt: Date.now(),
+        };
+        setOrders((prev) => upsertSingleOrder(prev, stampedOrder));
         reloadTables();
       } else {
         reloadOrdersAndTables();
@@ -360,13 +478,87 @@ export function AdminProvider({ children }) {
         })
         .catch(() => {});
 
+    const reloadCoupons = () =>
+      apiRequest('/api/coupons')
+        .then((coupData) => {
+          if (!mounted || !coupData) return;
+          setCoupons(coupData.coupons || []);
+          setCouponSummary(
+            coupData.summary || {
+              totalCoupons: 0,
+              activeCoupons: 0,
+              expiredCoupons: 0,
+              inactiveCoupons: 0,
+              totalUsage: 0,
+              totalDiscountGiven: 0,
+            }
+          );
+        })
+        .catch(() => {});
+
+    const reloadWaiters = () =>
+      apiRequest('/api/auth/waiters')
+        .then((list) => {
+          if (mounted && Array.isArray(list)) setWaiterAccounts(list);
+        })
+        .catch(() => {});
+
+    const handleSocketConnect = () => {
+      if (!mounted) return;
+      setRealtimeStatus('connected');
+      reloadOrdersAndTables();
+      reloadProducts();
+    };
+
+    const handleSocketDisconnect = () => {
+      if (mounted) setRealtimeStatus('reconnecting');
+    };
+
+    const handleSocketReconnect = () => {
+      if (!mounted) return;
+      setRealtimeStatus('connected');
+      reloadOrdersAndTables();
+      reloadProducts();
+      reloadTables();
+    };
+
+    const handleWindowOnline = () => {
+      if (!mounted) return;
+      reloadOrdersAndTables();
+      reloadProducts();
+    };
+
+    const handleVisibilityChange = () => {
+      if (mounted && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        reloadOrdersAndTables();
+        reloadProducts();
+      }
+    };
+
+    socket.on('connect', handleSocketConnect);
+    socket.on('disconnect', handleSocketDisconnect);
+    socket.on('connect_error', handleSocketDisconnect);
+    socket.io.on('reconnect', handleSocketReconnect);
     socket.on('menu:updated', reloadProducts);
     socket.on('categories:updated', reloadCategories);
+    socket.on('new_order', handleOrderCreated);
     socket.on('order:created', handleOrderCreated);
+    socket.on('order_updated', handleOrderUpdated);
     socket.on('order:updated', handleOrderUpdated);
     socket.on('table:updated', reloadTables);
+    socket.on('table:monitoring:updated', reloadTables);
+    socket.on('table:qr:updated', reloadTables);
+    socket.on('staff:updated', reloadWaiters);
     socket.on('settings:updated', handleSettingsUpdated);
     socket.on('customers:updated', reloadCustomers);
+    socket.on('coupon:updated', reloadCoupons);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleWindowOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     let tickCount = 0;
     const pollTimer = window.setInterval(() => {
@@ -379,13 +571,29 @@ export function AdminProvider({ children }) {
 
     return () => {
       mounted = false;
+      socket.off('connect', handleSocketConnect);
+      socket.off('disconnect', handleSocketDisconnect);
+      socket.off('connect_error', handleSocketDisconnect);
+      socket.io.off('reconnect', handleSocketReconnect);
       socket.off('menu:updated', reloadProducts);
       socket.off('categories:updated', reloadCategories);
+      socket.off('new_order', handleOrderCreated);
       socket.off('order:created', handleOrderCreated);
+      socket.off('order_updated', handleOrderUpdated);
       socket.off('order:updated', handleOrderUpdated);
       socket.off('table:updated', reloadTables);
+      socket.off('table:monitoring:updated', reloadTables);
+      socket.off('table:qr:updated', reloadTables);
+      socket.off('staff:updated', reloadWaiters);
       socket.off('settings:updated', handleSettingsUpdated);
       socket.off('customers:updated', reloadCustomers);
+      socket.off('coupon:updated', reloadCoupons);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleWindowOnline);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       socket.disconnect();
       window.clearInterval(pollTimer);
     };
@@ -429,6 +637,8 @@ export function AdminProvider({ children }) {
     setCategories([]);
     setOrders([]);
     setTables([]);
+    setWaiterQrCodes([]);
+    setCustomerQrCodes([]);
     setChefAccounts([]);
     setCustomers([]);
     setCustomerSummary({
@@ -436,6 +646,15 @@ export function AdminProvider({ children }) {
       totalOrders: 0,
       totalRevenue: 0,
       repeatCustomers: 0,
+    });
+    setCoupons([]);
+    setCouponSummary({
+      totalCoupons: 0,
+      activeCoupons: 0,
+      expiredCoupons: 0,
+      inactiveCoupons: 0,
+      totalUsage: 0,
+      totalDiscountGiven: 0,
     });
   }, []);
 
@@ -480,11 +699,43 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
+  const updateProductOffer = useCallback(
+    async (id, offerPayload) => {
+      const updated = await apiRequest(`/api/products/${id}/offer`, {
+        method: 'PUT',
+        body: JSON.stringify(offerPayload),
+      });
+      setProducts((prev) => prev.map((p) => (p._id === updated._id ? updated : p)));
+      showToast(
+        offerPayload.isActive
+          ? `Promotional offer saved for "${updated.productName}".`
+          : `Promotional offer removed for "${updated.productName}".`,
+        'success'
+      );
+      return updated;
+    },
+    [showToast]
+  );
+
   const deleteProduct = useCallback(
     async (id) => {
       await apiRequest(`/api/products/${id}`, { method: 'DELETE' });
       setProducts((prev) => prev.filter((p) => p._id !== id));
-      showToast('Product deleted from shared menu.', 'info');
+      showToast('Product archived from active menu (historical orders preserved).', 'info');
+    },
+    [showToast]
+  );
+
+  const bulkUpdateProducts = useCallback(
+    async (action, productIds, payload = {}) => {
+      const res = await apiRequest('/api/products/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ action, productIds, payload }),
+      });
+      const fresh = await apiRequest('/api/products?includeHidden=true');
+      setProducts(fresh);
+      showToast(res?.message || `Updated ${productIds.length} product(s).`, 'success');
+      return res;
     },
     [showToast]
   );
@@ -606,8 +857,14 @@ export function AdminProvider({ children }) {
   );
 
   // Admin-only Customer Directory & Order History
-  const loadCustomers = useCallback(async (search = '') => {
-    const qs = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+  const loadCustomers = useCallback(async (search = '', { page = 1, limit = 25 } = {}) => {
+    const params = new URLSearchParams();
+    if (search && search.trim()) params.set('search', search.trim());
+    if (page > 0 && limit > 0) {
+      params.set('page', String(page));
+      params.set('limit', String(limit));
+    }
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const custData = await apiRequest(`/api/customers${qs}`);
     setCustomers(custData.customers || []);
     setCustomerSummary(
@@ -618,8 +875,36 @@ export function AdminProvider({ children }) {
         repeatCustomers: 0,
       }
     );
+    if (custData.pagination) {
+      setCustomerPagination(custData.pagination);
+    }
     return custData;
   }, []);
+
+  const updateCustomerDetails = useCallback(
+    async (customerId, payload) => {
+      const updated = await apiRequest(`/api/customers/${encodeURIComponent(customerId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      await loadCustomers('', { page: customerPagination.page, limit: customerPagination.limit });
+      showToast(`Updated customer details for ${updated.name}.`, 'success');
+      return updated;
+    },
+    [customerPagination.limit, customerPagination.page, loadCustomers, showToast]
+  );
+
+  const deleteCustomerRecord = useCallback(
+    async (customerId) => {
+      const res = await apiRequest(`/api/customers/${encodeURIComponent(customerId)}`, {
+        method: 'DELETE',
+      });
+      await loadCustomers('', { page: 1, limit: customerPagination.limit });
+      showToast(res?.message || 'Customer PII deleted and historical billing anonymized.', 'info');
+      return res;
+    },
+    [customerPagination.limit, loadCustomers, showToast]
+  );
 
   const fetchCustomerHistory = useCallback(async (customerId) => {
     return apiRequest(`/api/customers/${encodeURIComponent(customerId)}/orders`);
@@ -627,6 +912,75 @@ export function AdminProvider({ children }) {
 
   const fetchAllCustomersHistory = useCallback(async () => {
     return apiRequest('/api/customers/export-history');
+  }, []);
+
+  // Admin-only Coupon Codes & Promotional Management CRUD
+  const loadCoupons = useCallback(async () => {
+    const data = await apiRequest('/api/coupons');
+    setCoupons(data.coupons || []);
+    setCouponSummary(
+      data.summary || {
+        totalCoupons: 0,
+        activeCoupons: 0,
+        expiredCoupons: 0,
+        inactiveCoupons: 0,
+        totalUsage: 0,
+        totalDiscountGiven: 0,
+      }
+    );
+    return data;
+  }, []);
+
+  const createCoupon = useCallback(
+    async (payload) => {
+      const created = await apiRequest('/api/coupons', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      await loadCoupons();
+      showToast(`Coupon "${created.code}" created.`, 'success');
+      return created;
+    },
+    [loadCoupons, showToast]
+  );
+
+  const updateCoupon = useCallback(
+    async (id, payload) => {
+      const updated = await apiRequest(`/api/coupons/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      await loadCoupons();
+      showToast(`Coupon "${updated.code}" updated.`, 'success');
+      return updated;
+    },
+    [loadCoupons, showToast]
+  );
+
+  const toggleCouponStatus = useCallback(
+    async (id, status) => {
+      const updated = await apiRequest(`/api/coupons/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await loadCoupons();
+      showToast(`Coupon "${updated.code}" marked ${updated.status}.`, 'success');
+      return updated;
+    },
+    [loadCoupons, showToast]
+  );
+
+  const deleteCoupon = useCallback(
+    async (id) => {
+      await apiRequest(`/api/coupons/${id}`, { method: 'DELETE' });
+      await loadCoupons();
+      showToast('Coupon deleted.', 'info');
+    },
+    [loadCoupons, showToast]
+  );
+
+  const fetchCouponOrders = useCallback(async (id) => {
+    return apiRequest(`/api/coupons/${encodeURIComponent(id)}/orders`);
   }, []);
 
   // Admin-only Staff & Chef Access CRUD
@@ -671,6 +1025,188 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
+  // Admin-only Waiter Access & Table Monitoring Controls
+  const loadWaiterAccounts = useCallback(async () => {
+    const list = await apiRequest('/api/auth/waiters');
+    setWaiterAccounts(Array.isArray(list) ? list : []);
+    return Array.isArray(list) ? list : [];
+  }, []);
+
+  const createWaiterAccount = useCallback(
+    async (payload) => {
+      const normalizedPayload = {
+        ...payload,
+        waiterId: String(payload?.waiterId || payload?.adminId || '').trim(),
+        name: String(payload?.name || '').trim(),
+      };
+      const created = await apiRequest('/api/auth/waiters', {
+        method: 'POST',
+        body: JSON.stringify(normalizedPayload),
+      });
+      await loadWaiterAccounts().catch(() => {
+        setWaiterAccounts((prev) => [created, ...prev]);
+      });
+      showToast(`Waiter "${created.adminId}" saved to MongoDB Atlas.`, 'success');
+      return created;
+    },
+    [loadWaiterAccounts, showToast]
+  );
+
+  const updateWaiterAccount = useCallback(
+    async (id, payload) => {
+      const normalizedPayload = {
+        ...payload,
+        ...(payload?.waiterId !== undefined ? { waiterId: String(payload.waiterId).trim() } : {}),
+        ...(payload?.adminId !== undefined ? { adminId: String(payload.adminId).trim() } : {}),
+        ...(payload?.name !== undefined ? { name: String(payload.name).trim() } : {}),
+      };
+      const updated = await apiRequest(`/api/auth/waiters/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(normalizedPayload),
+      });
+      await loadWaiterAccounts().catch(() => {
+        setWaiterAccounts((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+      });
+      showToast(`Waiter "${updated.adminId}" saved in MongoDB Atlas.`, 'success');
+      return updated;
+    },
+    [loadWaiterAccounts, showToast]
+  );
+
+  const deleteWaiterAccount = useCallback(
+    async (id) => {
+      await apiRequest(`/api/auth/waiters/${id}`, { method: 'DELETE' });
+      await loadWaiterAccounts().catch(() => {
+        setWaiterAccounts((prev) => prev.filter((w) => w.id !== id));
+      });
+      showToast('Waiter account removed from MongoDB Atlas.', 'info');
+    },
+    [loadWaiterAccounts, showToast]
+  );
+
+  const loadTableMonitoring = useCallback(async () => {
+    const data = await apiRequest('/api/tables/monitoring');
+    setTableMonitoring(data);
+    return data;
+  }, []);
+
+  const loadWaiterQrCodes = useCallback(async (waiterBaseUrl = '') => {
+    const query = waiterBaseUrl ? `?waiterBaseUrl=${encodeURIComponent(waiterBaseUrl)}` : '';
+    const data = await apiRequest(`/api/tables/waiter-qr${query}`);
+    setWaiterQrCodes(data.qrCodes || []);
+    return data;
+  }, []);
+
+  const generateWaiterQrCode = useCallback(
+    async (tableNumber, waiterBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/waiter-qr/generate`, {
+        method: 'POST',
+        body: JSON.stringify({ waiterBaseUrl }),
+      });
+      await loadWaiterQrCodes(waiterBaseUrl);
+      showToast(`Generated Waiter QR v${data.version} for Table 0${tableNumber}.`, 'success');
+      return data;
+    },
+    [loadWaiterQrCodes, showToast]
+  );
+
+  const toggleWaiterQrStatus = useCallback(
+    async (tableNumber, isActive, waiterBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/waiter-qr/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: Boolean(isActive) }),
+      });
+      await loadWaiterQrCodes(waiterBaseUrl);
+      showToast(
+        `Waiter QR for Table 0${tableNumber} ${isActive ? 'enabled' : 'disabled'}.`,
+        isActive ? 'success' : 'info'
+      );
+      return data;
+    },
+    [loadWaiterQrCodes, showToast]
+  );
+
+  const revokeWaiterQrCode = useCallback(
+    async (tableNumber, waiterBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/waiter-qr/revoke`, {
+        method: 'POST',
+      });
+      await loadWaiterQrCodes(waiterBaseUrl);
+      showToast(`Revoked Waiter QR for Table 0${tableNumber}.`, 'info');
+      return data;
+    },
+    [loadWaiterQrCodes, showToast]
+  );
+
+  const loadCustomerQrCodes = useCallback(async (orderingBaseUrl = '') => {
+    const query = orderingBaseUrl ? `?orderingBaseUrl=${encodeURIComponent(orderingBaseUrl)}` : '';
+    const data = await apiRequest(`/api/tables/customer-qr${query}`);
+    setCustomerQrCodes(data.qrCodes || []);
+    return data;
+  }, []);
+
+  const generateCustomerQrCode = useCallback(
+    async (tableNumber, orderingBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/generate`, {
+        method: 'POST',
+        body: JSON.stringify({ orderingBaseUrl }),
+      });
+      await loadCustomerQrCodes(orderingBaseUrl);
+      showToast(`Generated Customer QR v${data.version} for Table 0${tableNumber}.`, 'success');
+      return data;
+    },
+    [loadCustomerQrCodes, showToast]
+  );
+
+  const toggleCustomerQrStatus = useCallback(
+    async (tableNumber, isActive, orderingBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: Boolean(isActive) }),
+      });
+      await loadCustomerQrCodes(orderingBaseUrl);
+      showToast(
+        `Customer QR for Table 0${tableNumber} ${isActive ? 'enabled' : 'disabled'}.`,
+        isActive ? 'success' : 'info'
+      );
+      return data;
+    },
+    [loadCustomerQrCodes, showToast]
+  );
+
+  const revokeCustomerQrCode = useCallback(
+    async (tableNumber, orderingBaseUrl = '') => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/revoke`, {
+        method: 'POST',
+      });
+      await loadCustomerQrCodes(orderingBaseUrl);
+      showToast(`Revoked Customer QR for Table 0${tableNumber}.`, 'info');
+      return data;
+    },
+    [loadCustomerQrCodes, showToast]
+  );
+
+  const assignTableWaiter = useCallback(
+    async (tableNumber, { waiterUserId = '', action = 'ASSIGN', notes = '' } = {}) => {
+      const data = await apiRequest(`/api/tables/${tableNumber}/assign-waiter`, {
+        method: 'POST',
+        body: JSON.stringify({ waiterUserId, action, notes }),
+      });
+      await Promise.all([
+        apiRequest('/api/tables').then(setTables).catch(() => {}),
+        loadTableMonitoring().catch(() => {}),
+      ]);
+      showToast(
+        data.released
+          ? `Released waiter assignment on Table 0${tableNumber}.`
+          : `Assigned Table 0${tableNumber} to ${data.table?.assignedWaiterName || 'waiter'}.`,
+        'success'
+      );
+      return data;
+    },
+    [loadTableMonitoring, showToast]
+  );
+
   const changeOwnPassword = useCallback(
     async (currentPassword, newPassword) => {
       await apiRequest('/api/auth/password', {
@@ -690,6 +1226,8 @@ export function AdminProvider({ children }) {
       authChecking,
       loadingData,
       apiError,
+      realtimeStatus,
+      lastSyncedAt,
       products,
       categories,
       orders,
@@ -697,8 +1235,15 @@ export function AdminProvider({ children }) {
       settings,
       health,
       chefAccounts,
+      waiterAccounts,
+      tableMonitoring,
+      waiterQrCodes,
+      customerQrCodes,
       customers,
       customerSummary,
+      customerPagination,
+      coupons,
+      couponSummary,
       toasts,
       dismissToast,
       showToast,
@@ -710,7 +1255,9 @@ export function AdminProvider({ children }) {
       createProduct,
       updateProduct,
       setProductAvailability,
+      updateProductOffer,
       deleteProduct,
+      bulkUpdateProducts,
       createCategory,
       renameCategory,
       deleteCategory,
@@ -720,12 +1267,34 @@ export function AdminProvider({ children }) {
       setTableOccupancy,
       saveSettings,
       loadCustomers,
+      updateCustomerDetails,
+      deleteCustomerRecord,
       fetchCustomerHistory,
       fetchAllCustomersHistory,
+      loadCoupons,
+      createCoupon,
+      updateCoupon,
+      toggleCouponStatus,
+      deleteCoupon,
+      fetchCouponOrders,
       loadChefAccounts,
       createChefAccount,
       updateChefAccount,
       deleteChefAccount,
+      loadWaiterAccounts,
+      createWaiterAccount,
+      updateWaiterAccount,
+      deleteWaiterAccount,
+      loadTableMonitoring,
+      loadWaiterQrCodes,
+      generateWaiterQrCode,
+      toggleWaiterQrStatus,
+      revokeWaiterQrCode,
+      loadCustomerQrCodes,
+      generateCustomerQrCode,
+      toggleCustomerQrStatus,
+      revokeCustomerQrCode,
+      assignTableWaiter,
       changeOwnPassword,
     }),
     [
@@ -733,15 +1302,24 @@ export function AdminProvider({ children }) {
       authChecking,
       loadingData,
       apiError,
+      realtimeStatus,
+      lastSyncedAt,
       products,
       categories,
       orders,
       tables,
+      tableMonitoring,
+      waiterQrCodes,
+      customerQrCodes,
       settings,
       health,
       chefAccounts,
+      waiterAccounts,
       customers,
       customerSummary,
+      customerPagination,
+      coupons,
+      couponSummary,
       toasts,
       dismissToast,
       showToast,
@@ -753,7 +1331,9 @@ export function AdminProvider({ children }) {
       createProduct,
       updateProduct,
       setProductAvailability,
+      updateProductOffer,
       deleteProduct,
+      bulkUpdateProducts,
       createCategory,
       renameCategory,
       deleteCategory,
@@ -763,12 +1343,34 @@ export function AdminProvider({ children }) {
       setTableOccupancy,
       saveSettings,
       loadCustomers,
+      updateCustomerDetails,
+      deleteCustomerRecord,
       fetchCustomerHistory,
       fetchAllCustomersHistory,
+      loadCoupons,
+      createCoupon,
+      updateCoupon,
+      toggleCouponStatus,
+      deleteCoupon,
+      fetchCouponOrders,
       loadChefAccounts,
       createChefAccount,
       updateChefAccount,
       deleteChefAccount,
+      loadWaiterAccounts,
+      createWaiterAccount,
+      updateWaiterAccount,
+      deleteWaiterAccount,
+      loadTableMonitoring,
+      loadWaiterQrCodes,
+      generateWaiterQrCode,
+      toggleWaiterQrStatus,
+      revokeWaiterQrCode,
+      loadCustomerQrCodes,
+      generateCustomerQrCode,
+      toggleCustomerQrStatus,
+      revokeCustomerQrCode,
+      assignTableWaiter,
       changeOwnPassword,
     ]
   );

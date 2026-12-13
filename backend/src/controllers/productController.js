@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { AVAILABILITY_LIST } from '../constants/availability.js';
+import { AVAILABILITY, AVAILABILITY_LIST } from '../constants/availability.js';
 import { withMongoTransaction } from '../config/db.js';
 import { AvailabilityHistory } from '../models/AvailabilityHistory.js';
 import { Category } from '../models/Category.js';
@@ -30,8 +30,8 @@ function serializeProduct(doc, now = new Date()) {
 async function findProductDocByParam(idParam, session = null) {
   const key = String(idParam || '').trim();
   if (!key) return null;
-  const filter = mongoose.Types.ObjectId.isValid(key) ? { _id: key } : { productId: key };
-  return Product.findOne(filter)
+  const idMatch = mongoose.Types.ObjectId.isValid(key) ? { _id: key } : { productId: key };
+  return Product.findOne({ ...idMatch, isDeleted: { $ne: true } })
     .populate('categoryId', 'name slug sortOrder')
     .session(session);
 }
@@ -52,7 +52,7 @@ async function generateNextProductCode(session = null) {
 
 export const listProducts = asyncHandler(async (req, res) => {
   const { includeHidden, search, categoryId, availability, sort } = req.query;
-  const filter = {};
+  const filter = { isDeleted: { $ne: true } };
 
   if (includeHidden !== 'true') {
     filter.isVisible = true;
@@ -71,8 +71,14 @@ export const listProducts = asyncHandler(async (req, res) => {
     filter.$or = [{ productName: regex }, { description: regex }, { productId: regex }];
   }
 
-  let sortObj = { createdAt: -1, _id: -1 };
+  let sortObj = { displayOrder: 1, createdAt: -1, _id: -1 };
   switch (sort) {
+    case 'updated_desc':
+      sortObj = { updatedAt: -1, _id: -1 };
+      break;
+    case 'display_order':
+      sortObj = { displayOrder: 1, productName: 1, _id: -1 };
+      break;
     case 'price_asc':
       sortObj = { price: 1, _id: -1 };
       break;
@@ -82,11 +88,17 @@ export const listProducts = asyncHandler(async (req, res) => {
     case 'name_asc':
       sortObj = { productName: 1, _id: -1 };
       break;
+    case 'name_desc':
+      sortObj = { productName: -1, _id: -1 };
+      break;
     case 'oldest':
       sortObj = { createdAt: 1, _id: 1 };
       break;
-    default:
+    case 'newest':
       sortObj = { createdAt: -1, _id: -1 };
+      break;
+    default:
+      sortObj = { displayOrder: 1, createdAt: -1, _id: -1 };
   }
 
   const docs = await Product.find(filter)
@@ -113,10 +125,12 @@ export const createProduct = asyncHandler(async (req, res) => {
     categoryId,
     price,
     stockQuantity,
+    displayOrder,
     availability,
     isVisible,
     isVeg,
     imageUrl,
+    removeImage,
   } = req.body || {};
 
   if (!String(productName || '').trim()) {
@@ -138,8 +152,15 @@ export const createProduct = asyncHandler(async (req, res) => {
     stockQuantity !== undefined && stockQuantity !== ''
       ? Math.max(0, Math.floor(Number(stockQuantity) || 0))
       : 100;
+  const parsedDisplayOrder =
+    displayOrder !== undefined && displayOrder !== '' && Number.isFinite(Number(displayOrder))
+      ? Math.floor(Number(displayOrder))
+      : 0;
 
-  let finalImageUrl = String(imageUrl || '').trim() || '/assets/food/fried-rice.svg';
+  const explicitlyRemoved = removeImage === true || removeImage === 'true';
+  let finalImageUrl = explicitlyRemoved
+    ? ''
+    : String(imageUrl || '').trim() || '/assets/food/fried-rice.svg';
   let cloudinaryPublicId = '';
 
   if (req.file) {
@@ -174,6 +195,7 @@ export const createProduct = asyncHandler(async (req, res) => {
           categoryId: cat._id,
           price: parsedPrice,
           stockQuantity: parsedStock,
+          displayOrder: parsedDisplayOrder,
           imageUrl: finalImageUrl,
           cloudinaryPublicId,
           availability: cleanAvail,
@@ -215,10 +237,12 @@ export const updateProduct = asyncHandler(async (req, res) => {
     categoryId,
     price,
     stockQuantity,
+    displayOrder,
     availability,
     isVisible,
     isVeg,
     imageUrl,
+    removeImage,
   } = req.body || {};
 
   if (productName !== undefined) {
@@ -255,10 +279,21 @@ export const updateProduct = asyncHandler(async (req, res) => {
     }
   }
 
+  if (displayOrder !== undefined && displayOrder !== '') {
+    const parsedOrder = Math.floor(Number(displayOrder));
+    if (Number.isFinite(parsedOrder)) {
+      existing.displayOrder = parsedOrder;
+    }
+  }
+
   const previousAvailability = existing.availability;
   if (availability !== undefined) {
     if (!AVAILABILITY_LIST.includes(availability)) {
-      return sendError(res, 'Availability must be AVAILABLE, UNAVAILABLE, or LIMITED.', 400);
+      return sendError(
+        res,
+        'Availability must be AVAILABLE, UNAVAILABLE, OUT_OF_STOCK, or LIMITED.',
+        400
+      );
     }
     existing.availability = availability;
   }
@@ -270,6 +305,8 @@ export const updateProduct = asyncHandler(async (req, res) => {
     existing.isVeg = isVeg === 'true' || isVeg === true;
   }
 
+  const shouldRemoveImage = removeImage === true || removeImage === 'true';
+
   if (req.file) {
     const prevId = existing.cloudinaryPublicId || '';
     const uploaded = await uploadImageBuffer(
@@ -279,11 +316,26 @@ export const updateProduct = asyncHandler(async (req, res) => {
     );
     existing.imageUrl = uploaded.imageUrl;
     existing.cloudinaryPublicId = uploaded.cloudinaryPublicId || '';
-    if (prevId && existing.cloudinaryPublicId && prevId !== existing.cloudinaryPublicId) {
+    if (prevId && prevId !== existing.cloudinaryPublicId) {
       await deleteCloudinaryAsset(prevId);
     }
-  } else if (imageUrl !== undefined && String(imageUrl).trim()) {
-    existing.imageUrl = String(imageUrl).trim();
+  } else if (shouldRemoveImage) {
+    const prevId = existing.cloudinaryPublicId || '';
+    existing.imageUrl = '';
+    existing.cloudinaryPublicId = '';
+    if (prevId) {
+      await deleteCloudinaryAsset(prevId);
+    }
+  } else if (imageUrl !== undefined) {
+    const cleanedUrl = String(imageUrl).trim();
+    if (cleanedUrl !== existing.imageUrl) {
+      existing.imageUrl = cleanedUrl;
+      if (!cleanedUrl) {
+        const prevId = existing.cloudinaryPublicId || '';
+        existing.cloudinaryPublicId = '';
+        if (prevId) await deleteCloudinaryAsset(prevId);
+      }
+    }
   }
 
   const enriched = await withMongoTransaction(async (session) => {
@@ -328,7 +380,11 @@ export const updateProduct = asyncHandler(async (req, res) => {
 export const updateProductAvailability = asyncHandler(async (req, res) => {
   const { availability } = req.body || {};
   if (!AVAILABILITY_LIST.includes(availability)) {
-    return sendError(res, 'Availability must be AVAILABLE, UNAVAILABLE, or LIMITED.', 400);
+    return sendError(
+      res,
+      'Availability must be AVAILABLE, UNAVAILABLE, OUT_OF_STOCK, or LIMITED.',
+      400
+    );
   }
 
   const enriched = await withMongoTransaction(async (session) => {
@@ -468,27 +524,261 @@ export const deleteProduct = asyncHandler(async (req, res) => {
     return sendError(res, 'Product not found.', 404);
   }
 
-  const publicId = existing.cloudinaryPublicId || '';
-  const deletedId = String(existing._id);
+  const archivedId = String(existing._id);
 
   await withMongoTransaction(async (session) => {
-    await Product.deleteOne({ _id: existing._id }).session(session);
+    const opts = session ? { session } : {};
+    await Product.updateOne(
+      { _id: existing._id },
+      {
+        $set: {
+          isDeleted: true,
+          isVisible: false,
+          availability: AVAILABILITY.UNAVAILABLE,
+          deletedAt: new Date(),
+          deletedBy: req.user?.adminId || 'ADMIN',
+        },
+      },
+      opts
+    );
     await recordAuditLog(
       {
         actor: req.user,
-        action: 'PRODUCT_DELETED',
+        action: 'PRODUCT_ARCHIVED',
         entityType: 'PRODUCT',
-        entityId: deletedId,
-        summary: `Deleted product "${existing.productName}" (${existing.productId})`,
+        entityId: archivedId,
+        summary: `Archived product "${existing.productName}" (${existing.productId}); historical order snapshots preserved`,
       },
       session
     );
   });
 
-  if (publicId) {
-    await deleteCloudinaryAsset(publicId);
+  emitRealtimeEvent('menu:updated', { action: 'archived', productId: archivedId });
+  return sendSuccess(
+    res,
+    { deletedId: archivedId, archived: true },
+    'Product archived from active menu (historical orders preserved).'
+  );
+});
+
+export const bulkManageProducts = asyncHandler(async (req, res) => {
+  const { action, productIds, payload = {} } = req.body || {};
+  const cleanIds = Array.from(
+    new Set(
+      (Array.isArray(productIds) ? productIds : [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => mongoose.Types.ObjectId.isValid(id))
+    )
+  ).map((id) => new mongoose.Types.ObjectId(id));
+
+  if (cleanIds.length === 0) {
+    return sendError(res, 'Select at least one valid product.', 400);
   }
 
-  emitRealtimeEvent('menu:updated', { action: 'deleted', productId: deletedId });
-  return sendSuccess(res, { deletedId }, 'Product deleted.');
+  const allowedActions = [
+    'update_availability',
+    'update_price',
+    'update_category',
+    'update_visibility',
+    'archive_delete',
+  ];
+  if (!allowedActions.includes(action)) {
+    return sendError(res, 'Unsupported bulk product action.', 400);
+  }
+
+  const result = await withMongoTransaction(async (session) => {
+    const opts = session ? { session } : {};
+    const targetProducts = await Product.find({
+      _id: { $in: cleanIds },
+      isDeleted: { $ne: true },
+    }).session(session);
+
+    if (targetProducts.length === 0) {
+      throw Object.assign(new Error('No active matching products found.'), { statusCode: 404 });
+    }
+
+    if (action === 'update_availability') {
+      const nextAvailability = payload.availability;
+      if (!AVAILABILITY_LIST.includes(nextAvailability)) {
+        throw Object.assign(
+          new Error('Availability must be AVAILABLE, UNAVAILABLE, OUT_OF_STOCK, or LIMITED.'),
+          { statusCode: 400 }
+        );
+      }
+
+      const historyDocs = [];
+      for (const prod of targetProducts) {
+        if (prod.availability !== nextAvailability) {
+          historyDocs.push({
+            productId: prod._id,
+            productCode: prod.productId,
+            productName: prod.productName,
+            previousAvailability: prod.availability,
+            nextAvailability,
+            changedBy: req.user?.adminId || 'ADMIN',
+          });
+        }
+      }
+
+      await Product.updateMany(
+        { _id: { $in: targetProducts.map((p) => p._id) } },
+        { $set: { availability: nextAvailability } },
+        opts
+      );
+
+      if (historyDocs.length > 0) {
+        await AvailabilityHistory.insertMany(historyDocs, opts);
+      }
+
+      await recordAuditLog(
+        {
+          actor: req.user,
+          action: 'PRODUCT_BULK_AVAILABILITY',
+          entityType: 'PRODUCT',
+          entityId: String(targetProducts[0]._id),
+          summary: `Bulk updated ${targetProducts.length} product(s) to ${nextAvailability}`,
+        },
+        session
+      );
+
+      return {
+        affectedCount: targetProducts.length,
+        message: `Updated availability to ${nextAvailability} for ${targetProducts.length} product(s).`,
+      };
+    }
+
+    if (action === 'update_price') {
+      const mode = payload.mode || 'set';
+      const val = Number(payload.value);
+      if (!Number.isFinite(val)) {
+        throw Object.assign(new Error('Valid numeric price value is required.'), { statusCode: 400 });
+      }
+      if (mode === 'set' && val <= 0) {
+        throw Object.assign(new Error('Price must be greater than ₹0.'), { statusCode: 400 });
+      }
+
+      const ops = targetProducts.map((prod) => {
+        const cur = Number(prod.price || 0);
+        let nextPrice = cur;
+        if (mode === 'set') nextPrice = val;
+        else if (mode === 'adjust_percent') nextPrice = cur * (1 + val / 100);
+        else if (mode === 'adjust_amount') nextPrice = cur + val;
+        else {
+          throw Object.assign(new Error('Invalid price update mode.'), { statusCode: 400 });
+        }
+
+        nextPrice = Math.max(1, roundCurrency(nextPrice));
+        return {
+          updateOne: {
+            filter: { _id: prod._id },
+            update: { $set: { price: nextPrice } },
+          },
+        };
+      });
+
+      await Product.bulkWrite(ops, opts);
+
+      await recordAuditLog(
+        {
+          actor: req.user,
+          action: 'PRODUCT_BULK_PRICE',
+          entityType: 'PRODUCT',
+          entityId: String(targetProducts[0]._id),
+          summary: `Bulk updated price (${mode}: ${val}) across ${targetProducts.length} product(s)`,
+        },
+        session
+      );
+
+      return {
+        affectedCount: targetProducts.length,
+        message: `Updated prices for ${targetProducts.length} product(s).`,
+      };
+    }
+
+    if (action === 'update_category') {
+      const nextCatId = String(payload.categoryId || '').trim();
+      if (!mongoose.Types.ObjectId.isValid(nextCatId)) {
+        throw Object.assign(new Error('Valid categoryId is required.'), { statusCode: 400 });
+      }
+      const cat = await Category.findById(nextCatId).select('_id name').session(session).lean();
+      if (!cat) {
+        throw Object.assign(new Error('Target category not found.'), { statusCode: 404 });
+      }
+
+      await Product.updateMany(
+        { _id: { $in: targetProducts.map((p) => p._id) } },
+        { $set: { categoryId: cat._id } },
+        opts
+      );
+
+      await recordAuditLog(
+        {
+          actor: req.user,
+          action: 'PRODUCT_BULK_CATEGORY',
+          entityType: 'PRODUCT',
+          entityId: String(cat._id),
+          summary: `Moved ${targetProducts.length} product(s) to category "${cat.name}"`,
+        },
+        session
+      );
+
+      return {
+        affectedCount: targetProducts.length,
+        message: `Moved ${targetProducts.length} product(s) to ${cat.name}.`,
+      };
+    }
+
+    if (action === 'update_visibility') {
+      const nextVisible = Boolean(payload.isVisible);
+      await Product.updateMany(
+        { _id: { $in: targetProducts.map((p) => p._id) } },
+        { $set: { isVisible: nextVisible } },
+        opts
+      );
+
+      return {
+        affectedCount: targetProducts.length,
+        message: `${nextVisible ? 'Shown' : 'Hidden'} ${targetProducts.length} product(s).`,
+      };
+    }
+
+    if (payload.confirm !== true) {
+      throw Object.assign(new Error('Explicit confirmation is required before archiving products.'), {
+        statusCode: 400,
+      });
+    }
+
+    await Product.updateMany(
+      { _id: { $in: targetProducts.map((p) => p._id) } },
+      {
+        $set: {
+          isDeleted: true,
+          isVisible: false,
+          availability: AVAILABILITY.UNAVAILABLE,
+          deletedAt: new Date(),
+          deletedBy: req.user?.adminId || 'ADMIN',
+        },
+      },
+      opts
+    );
+
+    await recordAuditLog(
+      {
+        actor: req.user,
+        action: 'PRODUCT_BULK_ARCHIVED',
+        entityType: 'PRODUCT',
+        entityId: String(targetProducts[0]._id),
+        summary: `Archived ${targetProducts.length} product(s); historical orders preserved`,
+      },
+      session
+    );
+
+    return {
+      affectedCount: targetProducts.length,
+      message: `Archived ${targetProducts.length} product(s). Historical orders remain intact.`,
+    };
+  });
+
+  emitRealtimeEvent('menu:updated', { action: `bulk_${action}`, affectedCount: result.affectedCount });
+  return sendSuccess(res, result, result.message);
 });
