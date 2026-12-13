@@ -1,45 +1,43 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowRight,
-  BellRing,
-  CheckCircle2,
-  ChefHat,
-  Clock,
-  LayoutGrid,
-  QrCode,
-  RefreshCw,
-  UtensilsCrossed,
-} from 'lucide-react';
+import { CheckCircle2, Clock, Plus, QrCode, UtensilsCrossed } from 'lucide-react';
 import { ORDER_STATUS, ORDER_STATUS_LABELS } from '../../../../shared/constants/orderStatus.js';
-import { TABLE_ENGAGEMENT_LABELS } from '../../../../shared/constants/tables.js';
-import { formatCurrency, formatOrderTime, formatTableLabel } from '../../../../shared/utils/formatters.js';
+import { formatOrderTime, formatTableLabel } from '../../../../shared/utils/formatters.js';
 import WaiterShell from '../components/WaiterShell';
 import { useWaiter } from '../context/WaiterContext';
 
+function formatLiveHMS(startIso, nowMs) {
+  const startMs = Date.parse(startIso || 0);
+  if (!Number.isFinite(startMs) || startMs <= 0) return '00:00:00';
+  const totalSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export default function HomePage() {
   const {
-    user,
-    tables,
-    tablesLoading,
-    assignedTables,
-    activeOrders,
-    pendingOrders,
-    kitchenOrders,
-    readyOrders,
-    servedOrders,
-    availableTablesCount,
-    refreshTables,
+    activeTablesWithOrders,
+    completedOrdersCount,
     markOrderServed,
   } = useWaiter();
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [servingId, setServingId] = useState('');
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const handleQuickServe = async (ord) => {
+    if (servingId === ord._id) return;
     setServingId(ord._id);
     try {
       await markOrderServed(ord);
     } catch {
-      // handled silently or retryable
+      // handled cleanly by context toast if needed
     } finally {
       setServingId('');
     }
@@ -47,187 +45,233 @@ export default function HomePage() {
 
   return (
     <WaiterShell>
-      {/* Waiter Identity & Primary QR Scan CTA */}
-      <section className="waiter-hero-card">
-        <div>
-          <div style={{ fontSize: '0.76rem', color: 'var(--brand-silver)', fontWeight: 600 }}>
-            FLOOR SERVICE DASHBOARD
-          </div>
-          <h1
+      {/* 1. SCAN QR — First & Primary Option */}
+      <section className="card" style={{ padding: '1rem', marginBottom: '0.85rem' }}>
+        <Link
+          to="/scan"
+          className="btn btn-primary btn-touch"
+          style={{ width: '100%', minHeight: 54, fontSize: '1.02rem' }}
+        >
+          <QrCode size={20} /> Scan QR
+        </Link>
+        <div
+          style={{
+            marginTop: '0.5rem',
+            fontSize: '0.78rem',
+            color: 'var(--text-secondary)',
+            textAlign: 'center',
+          }}
+        >
+          Scan Table 01 – Table 06 QR code to unlock a table and take orders
+        </div>
+      </section>
+
+      {/* 2. COMPLETED ORDERS COUNT (Live MongoDB Atlas Record Count) */}
+      <section
+        className="card"
+        style={{
+          padding: '0.9rem 1rem',
+          marginBottom: '0.95rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+        }}
+        aria-label="Completed Orders"
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div
             style={{
-              margin: '0.2rem 0 0.25rem',
-              fontFamily: 'var(--font-heading)',
-              fontSize: '1.25rem',
-              color: '#ffffff',
+              width: 40,
+              height: 40,
+              borderRadius: 'var(--radius-sm)',
+              background: '#dcfce7',
+              color: '#15803d',
+              display: 'grid',
+              placeItems: 'center',
+              flexShrink: 0,
             }}
           >
-            Hello, {user?.name || 'Waiter'}
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              Completed Orders
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+              Verified records from MongoDB Atlas
+            </div>
+          </div>
+        </div>
+        <strong
+          style={{
+            fontFamily: 'var(--font-heading)',
+            fontSize: '1.65rem',
+            color: 'var(--brand-navy)',
+            lineHeight: 1,
+          }}
+        >
+          {completedOrdersCount}
+        </strong>
+      </section>
+
+      {/* 3. ACTIVE TABLES & LIVE ORDER DETAILS (Strictly scanned tables with active orders only) */}
+      <section aria-label="Active Tables">
+        <div className="waiter-section-head" style={{ marginBottom: '0.65rem' }}>
+          <h1 className="waiter-section-title" style={{ fontSize: '1.08rem' }}>
+            <UtensilsCrossed size={17} /> Active Tables ({activeTablesWithOrders.length})
           </h1>
-          <div style={{ fontSize: '0.82rem', color: 'var(--brand-silver)' }}>
-            Waiter ID: <strong style={{ color: '#ffffff' }}>{user?.adminId}</strong> •{' '}
-            {availableTablesCount} of {tables.length} tables available
-          </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap' }}>
-          <Link
-            to="/scan"
-            className="btn btn-secondary btn-touch"
-            style={{ flex: '1 1 160px', justifyContent: 'center' }}
-          >
-            <QrCode size={17} /> Scan Table QR
-          </Link>
-          <button
-            type="button"
-            className="btn btn-touch"
-            onClick={refreshTables}
-            disabled={tablesLoading}
-            style={{
-              background: 'rgba(255,255,255,0.14)',
-              color: '#ffffff',
-              borderColor: 'rgba(255,255,255,0.28)',
-            }}
-          >
-            <RefreshCw size={15} /> {tablesLoading ? 'Syncing' : 'Sync'}
-          </button>
-        </div>
-      </section>
-
-      {/* Mobile 2x2 KPI Summary Cards */}
-      <section className="waiter-kpi-grid" aria-label="Waiter Floor Metrics">
-        <Link to="/tables" className="waiter-kpi-card">
-          <div className="waiter-kpi-card__top">
-            <span>Assigned Tables</span>
-            <LayoutGrid size={15} />
-          </div>
-          <div className="waiter-kpi-card__val">{assignedTables.length}</div>
-          <div className="waiter-kpi-card__sub">of {tables.length} floor tables</div>
-        </Link>
-
-        <Link to="/orders" className="waiter-kpi-card">
-          <div className="waiter-kpi-card__top">
-            <span>Pending Orders</span>
-            <Clock size={15} />
-          </div>
-          <div className="waiter-kpi-card__val">{pendingOrders.length}</div>
-          <div className="waiter-kpi-card__sub">awaiting confirmation</div>
-        </Link>
-
-        <Link to="/orders" className="waiter-kpi-card">
-          <div className="waiter-kpi-card__top">
-            <span>Sent to Kitchen</span>
-            <ChefHat size={15} />
-          </div>
-          <div className="waiter-kpi-card__val">{kitchenOrders.length}</div>
-          <div className="waiter-kpi-card__sub">{readyOrders.length} ready to serve</div>
-        </Link>
-
-        <Link to="/orders" className="waiter-kpi-card">
-          <div className="waiter-kpi-card__top">
-            <span>Served Orders</span>
-            <CheckCircle2 size={15} />
-          </div>
-          <div className="waiter-kpi-card__val">{servedOrders.length}</div>
-          <div className="waiter-kpi-card__sub">{activeOrders.length} active total</div>
-        </Link>
-      </section>
-
-      {/* Ready To Serve Quick Action Strip */}
-      {readyOrders.length > 0 ? (
-        <section style={{ marginBottom: '1rem' }}>
-          <div className="waiter-section-head">
-            <h2 className="waiter-section-title" style={{ color: '#166534' }}>
-              <BellRing size={17} /> Ready for Table Service ({readyOrders.length})
-            </h2>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-            {readyOrders.map((ord) => (
-              <div
-                key={ord._id}
-                className="waiter-order-card"
-                style={{ borderColor: '#86efac', background: '#f0fdf4' }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <strong style={{ color: 'var(--brand-navy)' }}>
-                    {formatTableLabel(ord.tableNumber)} • {ord.orderCode}
-                  </strong>
-                  <span className="status-pill status-pill--ready">
-                    {ORDER_STATUS_LABELS[ORDER_STATUS.READY]}
-                  </span>
-                </div>
-                <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)' }}>
-                  {(ord.items || []).map((it) => `${it.productName} × ${it.quantity}`).join(', ')}
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-touch"
-                  style={{ width: '100%' }}
-                  disabled={servingId === ord._id}
-                  onClick={() => handleQuickServe(ord)}
-                >
-                  <CheckCircle2 size={16} />
-                  {servingId === ord._id ? 'Updating...' : 'Mark Order Served'}
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* My Assigned Tables */}
-      <section style={{ marginBottom: '1rem' }}>
-        <div className="waiter-section-head">
-          <h2 className="waiter-section-title">
-            <UtensilsCrossed size={17} /> My Assigned Tables ({assignedTables.length})
-          </h2>
-          <Link to="/tables" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--brand-navy)' }}>
-            All Tables →
-          </Link>
-        </div>
-
-        {assignedTables.length === 0 ? (
-          <div className="card" style={{ padding: '1.15rem', textAlign: 'center' }}>
-            <p style={{ margin: '0 0 0.85rem', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
-              No tables are assigned to you yet. Scan a physical table QR code to start taking orders.
+        {activeTablesWithOrders.length === 0 ? (
+          <div className="card" style={{ padding: '1.25rem', textAlign: 'center' }}>
+            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+              No active tables with orders right now. Tap <strong>Scan QR</strong> above to take an order.
             </p>
-            <Link to="/scan" className="btn btn-primary btn-touch">
-              <QrCode size={16} /> Scan Table QR
-            </Link>
           </div>
         ) : (
-          <div className="table-grid">
-            {assignedTables.map((tbl) => (
-              <article key={tbl.tableNumber} className="waiter-table-card waiter-table-card--mine">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: '1.05rem', color: 'var(--brand-navy)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {activeTablesWithOrders.map((tbl) => (
+              <article
+                key={tbl.tableNumber}
+                className="card"
+                style={{ padding: '0.95rem 1rem', borderLeft: '4px solid var(--brand-navy)' }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    marginBottom: '0.7rem',
+                    paddingBottom: '0.55rem',
+                    borderBottom: '1px solid var(--border-default)',
+                  }}
+                >
+                  <strong
+                    style={{
+                      fontFamily: 'var(--font-heading)',
+                      fontSize: '1.08rem',
+                      color: 'var(--brand-navy)',
+                    }}
+                  >
                     {formatTableLabel(tbl.tableNumber)}
                   </strong>
-                  <span className="status-pill status-pill--assigned">
-                    {TABLE_ENGAGEMENT_LABELS[tbl.engagementStatus] || tbl.engagementStatus}
-                  </span>
+                  <Link
+                    to={`/table/${tbl.tableNumber}`}
+                    className="btn btn-secondary btn-sm"
+                    style={{ minHeight: 36 }}
+                  >
+                    <Plus size={14} /> Add Order
+                  </Link>
                 </div>
 
-                <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                  <div>
-                    Active Orders: <strong style={{ color: 'var(--brand-navy)' }}>{tbl.orderCount || 0}</strong>
-                  </div>
-                  <div>
-                    Running Total:{' '}
-                    <strong style={{ color: 'var(--brand-navy)' }}>
-                      {formatCurrency(tbl.totalActiveAmount || 0)}
-                    </strong>
-                  </div>
-                  {tbl.waiterScannedAt ? <div>Scanned: {formatOrderTime(tbl.waiterScannedAt)}</div> : null}
-                </div>
+                {/* Each table's orders displayed separately */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  {tbl.activeOrders.map((ord) => {
+                    const startIso = ord.kitchenSentAt || ord.acceptedAt || ord.createdAt;
+                    const timerStr = formatLiveHMS(startIso, nowMs);
 
-                <Link
-                  to={`/table/${tbl.tableNumber}`}
-                  className="btn btn-primary btn-touch"
-                  style={{ width: '100%' }}
-                >
-                  Open Service <ArrowRight size={15} />
-                </Link>
+                    return (
+                      <div
+                        key={ord._id}
+                        style={{
+                          padding: '0.7rem 0.78rem',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-primary)',
+                          border: '1px solid var(--border-default)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '0.45rem',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <strong style={{ color: 'var(--brand-navy)', fontSize: '0.9rem' }}>
+                            {ord.orderCode}
+                          </strong>
+                          <span className="status-pill status-pill--assigned">
+                            {ORDER_STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
+                          </span>
+                        </div>
+
+                        {/* Product Name & Quantity */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          {(ord.items || []).map((item, idx) => (
+                            <div
+                              key={`${ord._id}-it-${idx}`}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                fontSize: '0.88rem',
+                                fontWeight: 600,
+                                color: 'var(--brand-navy)',
+                              }}
+                            >
+                              <span>{item.productName}</span>
+                              <span>× {item.quantity}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Order Time & Server-Timestamp Live Timer */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingTop: '0.35rem',
+                            borderTop: '1px dashed var(--border-default)',
+                            fontSize: '0.78rem',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span>Order Time: {formatOrderTime(ord.createdAt)}</span>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                              fontWeight: 800,
+                              fontSize: '0.86rem',
+                              padding: '0.16rem 0.45rem',
+                              borderRadius: 6,
+                              background: '#eff6ff',
+                              color: '#1d4ed8',
+                              border: '1px solid #bfdbfe',
+                            }}
+                            aria-label={`Live timer for ${ord.orderCode}`}
+                          >
+                            <Clock size={12} /> {timerStr}
+                          </span>
+                        </div>
+
+                        {ord.orderStatus === ORDER_STATUS.READY ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-touch"
+                            style={{ width: '100%', marginTop: 4 }}
+                            disabled={servingId === ord._id}
+                            onClick={() => handleQuickServe(ord)}
+                          >
+                            <CheckCircle2 size={15} />
+                            {servingId === ord._id ? 'Updating...' : 'Mark Served'}
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
               </article>
             ))}
           </div>

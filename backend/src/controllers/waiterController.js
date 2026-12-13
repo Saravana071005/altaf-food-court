@@ -28,9 +28,11 @@ import {
 function sanitizeOrderForWaiter(doc) {
   const base = sanitizeOrderForResponse(doc);
   if (!base) return null;
-  // Waiters do not need raw customer phone or customer object references
+  // Waiters never access customer phone/PII or payment method/status collection data
   delete base.customer;
   delete base.customerMobile;
+  delete base.paymentMethod;
+  delete base.paymentStatus;
   return base;
 }
 
@@ -71,10 +73,15 @@ export const scanWaiterTableQr = asyncHandler(async (req, res) => {
 
 export const listWaiterTables = asyncHandler(async (req, res) => {
   const isAdmin = req.user.role === 'ADMIN';
-  const payload = await buildMonitoringPayload({
-    includeWaiters: false,
-    waiterUserId: null,
-  });
+  const [payload, completedOrdersCount] = await Promise.all([
+    buildMonitoringPayload({
+      includeWaiters: false,
+      waiterUserId: null,
+    }),
+    Order.countDocuments({
+      orderStatus: { $in: [ORDER_STATUS.SERVED, ORDER_STATUS.COMPLETED] },
+    }),
+  ]);
 
   const tables = payload.tables.map((tbl) => {
     const isMine =
@@ -107,7 +114,11 @@ export const listWaiterTables = asyncHandler(async (req, res) => {
     };
   });
 
-  return sendSuccess(res, { tables, generatedAt: payload.generatedAt });
+  return sendSuccess(res, {
+    tables,
+    completedOrdersCount: Number(completedOrdersCount || 0),
+    generatedAt: payload.generatedAt,
+  });
 });
 
 export const getWaiterTableDetails = asyncHandler(async (req, res) => {

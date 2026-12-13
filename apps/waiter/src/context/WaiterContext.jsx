@@ -13,6 +13,7 @@ export function WaiterProvider({ children }) {
   const [user, setUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [tables, setTables] = useState([]);
+  const [completedOrdersCount, setCompletedOrdersCount] = useState(0);
   const [tablesLoading, setTablesLoading] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [socketConnected, setSocketConnected] = useState(false);
@@ -37,6 +38,7 @@ export function WaiterProvider({ children }) {
       const data = await apiRequest('/api/waiter/tables');
       const nextTables = data.tables || [];
       setTables(nextTables);
+      setCompletedOrdersCount(Number(data.completedOrdersCount || 0));
       setLastSyncedAt(data.generatedAt || new Date().toISOString());
       return nextTables;
     } catch (err) {
@@ -158,6 +160,7 @@ export function WaiterProvider({ children }) {
     setWaiterToken('');
     setUser(null);
     setTables([]);
+    setCompletedOrdersCount(0);
   }, []);
 
   const scanQrToken = useCallback(
@@ -188,38 +191,43 @@ export function WaiterProvider({ children }) {
   );
 
   const derivedStats = useMemo(() => {
-    const assignedTables = tables.filter((t) => user?.role === 'ADMIN' || t.isAssignedToMe);
-    const activeOrders = assignedTables
-      .flatMap((t) =>
-        (t.activeOrders || []).map((ord) => ({
-          ...ord,
-          tableNumber: ord.tableNumber || t.tableNumber,
-        }))
-      )
+    const ACTIVE_WAITER_STATUSES = [
+      ORDER_STATUS.NEW,
+      ORDER_STATUS.PENDING,
+      ORDER_STATUS.ACCEPTED,
+      ORDER_STATUS.PREPARING,
+      ORDER_STATUS.READY,
+    ];
+
+    const assignedTables = tables
+      .filter((t) => user?.role === 'ADMIN' || t.isAssignedToMe)
+      .map((t) => ({
+        ...t,
+        activeOrders: (t.activeOrders || [])
+          .filter((ord) => ACTIVE_WAITER_STATUSES.includes(ord.orderStatus))
+          .map((ord) => ({
+            ...ord,
+            tableNumber: ord.tableNumber || t.tableNumber,
+          }))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+      }));
+
+    // Waiter Home Dashboard shows ONLY scanned tables that currently have active orders
+    const activeTablesWithOrders = assignedTables
+      .filter((t) => t.activeOrders.length > 0)
+      .sort((a, b) => Number(a.tableNumber) - Number(b.tableNumber));
+
+    const activeOrders = activeTablesWithOrders
+      .flatMap((t) => t.activeOrders)
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    const pendingOrders = activeOrders.filter(
-      (o) => o.orderStatus === ORDER_STATUS.NEW || o.orderStatus === ORDER_STATUS.PENDING
-    );
-    const kitchenOrders = activeOrders.filter(
-      (o) =>
-        o.orderStatus === ORDER_STATUS.ACCEPTED ||
-        o.orderStatus === ORDER_STATUS.PREPARING ||
-        o.orderStatus === ORDER_STATUS.READY
-    );
     const readyOrders = activeOrders.filter((o) => o.orderStatus === ORDER_STATUS.READY);
-    const servedOrders = activeOrders.filter((o) => o.orderStatus === ORDER_STATUS.SERVED);
 
     return {
       assignedTables,
+      activeTablesWithOrders,
       activeOrders,
-      pendingOrders,
-      kitchenOrders,
       readyOrders,
-      servedOrders,
-      availableTablesCount: tables.filter(
-        (t) => (t.engagementStatus || t.occupancyStatus) === 'AVAILABLE'
-      ).length,
     };
   }, [tables, user]);
 
@@ -227,6 +235,7 @@ export function WaiterProvider({ children }) {
     user,
     authChecking,
     tables,
+    completedOrdersCount,
     tablesLoading,
     lastSyncedAt,
     socketConnected,

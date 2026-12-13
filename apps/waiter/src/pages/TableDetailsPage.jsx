@@ -6,6 +6,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ChefHat,
+  Clock,
   Minus,
   Plus,
   QrCode,
@@ -27,6 +28,23 @@ import {
 import { API_BASE_URL, apiRequest, createWaiterSocket } from '../api/client';
 import WaiterShell from '../components/WaiterShell';
 import { useWaiter } from '../context/WaiterContext';
+
+function formatLiveHMS(startIso, nowMs) {
+  const startMs = Date.parse(startIso || 0);
+  if (!Number.isFinite(startMs) || startMs <= 0) return '00:00:00';
+  const totalSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function normalizeCustomerMobileInput(raw) {
+  let digits = String(raw || '').replace(/[\s\-()]/g, '');
+  if (digits.startsWith('+91')) digits = digits.slice(3);
+  else if (digits.startsWith('91') && digits.length === 12) digits = digits.slice(2);
+  return /^[6-9]\d{9}$/.test(digits) ? digits : '';
+}
 
 function createClientRequestId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -56,11 +74,16 @@ export default function TableDetailsPage() {
   const [cartMap, setCartMap] = useState({});
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
-  const [customerNote, setCustomerNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('CASH');
+  const [customerError, setCustomerError] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
   const [servingId, setServingId] = useState('');
   const clientRequestIdRef = useRef(createClientRequestId());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const loadTableDetails = useCallback(async () => {
     try {
@@ -179,31 +202,48 @@ export default function TableDetailsPage() {
   const handleSubmitOrder = async (e) => {
     e.preventDefault();
     if (submitting) return;
+    setCustomerError('');
+
     if (cartItems.length === 0) {
       showToast('Add at least one food item to send an order.', 'warning');
       return;
     }
+
+    const cleanName = customerName.trim();
+    const normalizedMobile = normalizeCustomerMobileInput(customerMobile);
+
+    if (cleanName.length < 2) {
+      setCustomerError('Enter customer name (at least 2 characters).');
+      return;
+    }
+    if (!normalizedMobile) {
+      setCustomerError('Enter a valid 10-digit customer mobile number (starting with 6–9).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await apiRequest(`/api/waiter/tables/${encodeURIComponent(tableNumber)}/orders`, {
         method: 'POST',
         body: JSON.stringify({
           items: cartItems.map((it) => ({ productId: it._id, quantity: it.quantity })),
-          customerName: customerName.trim(),
-          customerMobile: customerMobile.trim(),
-          customerNote: customerNote.trim(),
-          paymentMethod,
+          customerName: cleanName,
+          customerMobile: normalizedMobile,
           clientRequestId: clientRequestIdRef.current,
         }),
       });
-      showToast(`Order ${res.orderCode} sent to Admin & Kitchen!`, 'success');
+      showToast(`Order ${res.orderCode} sent to Kitchen!`, 'success');
       setCartMap({});
-      setCustomerNote('');
+      setCustomerName('');
+      setCustomerMobile('');
+      setCustomerError('');
       setShowOrderSheet(false);
       clientRequestIdRef.current = createClientRequestId();
       await Promise.all([loadTableDetails(), refreshTables()]);
     } catch (err) {
-      showToast(err.message || 'Failed to place waiter order.', 'error');
+      const msg = err.message || 'Failed to place waiter order.';
+      setCustomerError(msg);
+      showToast(msg, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -306,45 +346,60 @@ export default function TableDetailsPage() {
         </div>
       </div>
 
-      <input
-        type="text"
-        className="input-field"
-        placeholder="Guest Name (optional)"
-        value={customerName}
-        onChange={(e) => setCustomerName(e.target.value)}
-      />
-      <input
-        type="tel"
-        inputMode="numeric"
-        className="input-field"
-        placeholder="Guest Mobile (optional 10-digit)"
-        value={customerMobile}
-        onChange={(e) => setCustomerMobile(e.target.value)}
-      />
-      <input
-        type="text"
-        className="input-field"
-        placeholder="Kitchen note (e.g. less spicy)"
-        value={customerNote}
-        onChange={(e) => setCustomerNote(e.target.value)}
-      />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+        <label htmlFor="waiter-customer-name" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--brand-navy)' }}>
+          Customer Name *
+        </label>
+        <input
+          id="waiter-customer-name"
+          type="text"
+          className="input-field"
+          placeholder="Enter customer name"
+          value={customerName}
+          onChange={(e) => {
+            setCustomerName(e.target.value);
+            if (customerError) setCustomerError('');
+          }}
+          required
+        />
 
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
-        {['CASH', 'UPI'].map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => setPaymentMethod(m)}
-            className={`btn btn-touch ${paymentMethod === m ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ flex: 1 }}
-          >
-            {m}
-          </button>
-        ))}
+        <label htmlFor="waiter-customer-mobile" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--brand-navy)', marginTop: 2 }}>
+          Customer Mobile Number *
+        </label>
+        <input
+          id="waiter-customer-mobile"
+          type="tel"
+          inputMode="numeric"
+          className="input-field"
+          placeholder="Enter 10-digit mobile number"
+          value={customerMobile}
+          onChange={(e) => {
+            setCustomerMobile(e.target.value);
+            if (customerError) setCustomerError('');
+          }}
+          required
+        />
       </div>
 
+      {customerError ? (
+        <div
+          role="alert"
+          style={{
+            padding: '0.55rem 0.7rem',
+            borderRadius: 'var(--radius-sm)',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            fontSize: '0.8rem',
+            fontWeight: 600,
+          }}
+        >
+          {customerError}
+        </div>
+      ) : null}
+
       <button type="submit" className="btn btn-primary btn-touch" disabled={submitting} style={{ width: '100%' }}>
-        <Send size={16} /> {submitting ? 'Sending Order...' : `Send to Kitchen (${formatCurrency(cartTotal)})`}
+        <Send size={16} /> {submitting ? 'Sending Order...' : `Send to Kitchen (${totalItemsCount} items)`}
       </button>
     </form>
   );
@@ -393,10 +448,10 @@ export default function TableDetailsPage() {
               ) : null}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                <span>
-                  {ord.paymentMethod} • {ord.paymentStatus} • {formatOrderTime(ord.createdAt)}
+                <span>Order Time: {formatOrderTime(ord.createdAt)}</span>
+                <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontWeight: 700, color: '#1d4ed8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Clock size={12} /> {formatLiveHMS(ord.kitchenSentAt || ord.acceptedAt || ord.createdAt, nowMs)}
                 </span>
-                <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(ord.totalAmount)}</strong>
               </div>
 
               {ord.orderStatus === ORDER_STATUS.READY ? (
@@ -415,24 +470,6 @@ export default function TableDetailsPage() {
           ))}
         </div>
       )}
-
-      {recentOrders.length > 0 ? (
-        <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-default)' }}>
-          <h3 style={{ margin: '0 0 0.5rem', fontSize: '0.9rem', color: 'var(--brand-navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <UtensilsCrossed size={14} /> Recent History
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: '0.8rem' }}>
-            {recentOrders.slice(0, 5).map((ord) => (
-              <div key={ord._id} style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-                <span>
-                  {ord.orderCode} ({ord.orderStatus})
-                </span>
-                <strong>{formatCurrency(ord.totalAmount)}</strong>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
     </section>
   );
 
@@ -459,8 +496,8 @@ export default function TableDetailsPage() {
             <Link to="/scan" className="btn btn-primary btn-touch">
               <QrCode size={15} /> Scan Table QR
             </Link>
-            <Link to="/tables" className="btn btn-secondary btn-touch">
-              <ArrowLeft size={15} /> All Tables
+            <Link to="/home" className="btn btn-secondary btn-touch">
+              <ArrowLeft size={15} /> Home
             </Link>
           </div>
         </div>
@@ -501,7 +538,7 @@ export default function TableDetailsPage() {
       >
         <div>
           <Link
-            to="/tables"
+            to="/home"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -512,7 +549,7 @@ export default function TableDetailsPage() {
               marginBottom: 4,
             }}
           >
-            <ArrowLeft size={13} /> All Tables
+            <ArrowLeft size={13} /> Back to Dashboard
           </Link>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             <h1
@@ -537,13 +574,6 @@ export default function TableDetailsPage() {
             </strong>
             {tableData?.waiterScannedAt ? ` • ${formatOrderTime(tableData.waiterScannedAt)}` : ''}
           </div>
-        </div>
-
-        <div style={{ textAlign: 'right' }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Table Running Bill</div>
-          <strong style={{ fontSize: '1.15rem', color: 'var(--brand-navy)' }}>
-            {formatCurrency(tableData?.totalActiveAmount || 0)}
-          </strong>
         </div>
       </section>
 

@@ -172,7 +172,7 @@ export default function ActiveOrdersPage() {
                 }}
               >
                 <span>
-                  {ord.paymentMethod} • {ord.paymentStatus} • {formatOrderTime(ord.createdAt)}
+                  Order Time: {formatOrderTime(ord.createdAt)}
                 </span>
                 <strong style={{ color: 'var(--brand-navy)', fontSize: '0.96rem' }}>
                   {formatCurrency(ord.totalAmount)}

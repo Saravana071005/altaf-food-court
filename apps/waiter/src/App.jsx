@@ -6,7 +6,6 @@ import ActiveOrdersPage from './pages/ActiveOrdersPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import NewOrderRouterPage from './pages/NewOrderRouterPage';
-import ProfilePage from './pages/ProfilePage';
 import QrNoticePage from './pages/QrNoticePage';
 import ScannerPage from './pages/ScannerPage';
 import TableDetailsPage from './pages/TableDetailsPage';
@@ -73,14 +72,7 @@ export default function App() {
               </RequireWaiterAuth>
             }
           />
-          <Route
-            path="/tables"
-            element={
-              <RequireWaiterAuth>
-                <ScannerPage />
-              </RequireWaiterAuth>
-            }
-          />
+          <Route path="/tables" element={<Navigate to="/scan" replace />} />
           <Route
             path="/scan"
             element={
@@ -105,22 +97,8 @@ export default function App() {
               </RequireWaiterAuth>
             }
           />
-          <Route
-            path="/orders"
-            element={
-              <RequireWaiterAuth>
-                <ActiveOrdersPage />
-              </RequireWaiterAuth>
-            }
-          />
-          <Route
-            path="/profile"
-            element={
-              <RequireWaiterAuth>
-                <ProfilePage />
-              </RequireWaiterAuth>
-            }
-          />
+          <Route path="/orders" element={<Navigate to="/home" replace />} />
+          <Route path="/profile" element={<Navigate to="/home" replace />} />
           <Route
             path="/"
             element={
