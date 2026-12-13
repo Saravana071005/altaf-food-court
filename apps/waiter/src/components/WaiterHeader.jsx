@@ -1,83 +1,103 @@
 import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { LogOut, QrCode, UserCheck } from 'lucide-react';
+import { Link, NavLink } from 'react-router-dom';
+import {
+  ChefHat,
+  Home,
+  LayoutGrid,
+  LogOut,
+  QrCode,
+  User,
+  UserCheck,
+  UtensilsCrossed,
+} from 'lucide-react';
 import BrandLogo from '../../../../shared/components/BrandLogo.jsx';
 import { useWaiter } from '../context/WaiterContext';
 
+const DESKTOP_NAV = [
+  { to: '/home', label: 'Home', icon: Home },
+  { to: '/tables', label: 'Tables & QR', icon: LayoutGrid },
+  { to: '/order', label: 'New Order', icon: UtensilsCrossed },
+  { to: '/orders', label: 'Active Orders', icon: ChefHat },
+  { to: '/profile', label: 'Profile', icon: User },
+];
+
 export default function WaiterHeader() {
-  const { user, logout } = useWaiter();
-  const location = useLocation();
+  const { user, logout, activeOrders } = useWaiter();
 
   return (
     <header className="waiter-topbar">
       <div className="waiter-topbar__inner">
-        <Link
-          to="/scan"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.65rem',
-            color: '#ffffff',
-            textDecoration: 'none',
-          }}
-        >
+        <Link to="/home" className="waiter-brand-link">
           <BrandLogo variant="light" size="sm" showWordmark={false} />
           <div>
-            <div style={{ fontWeight: 700, fontSize: '0.96rem', letterSpacing: '0.02em' }}>
-              ALTHAF FOOD COURT
-            </div>
-            <div style={{ fontSize: '0.72rem', color: '#C7D2E2' }}>
-              Waiter Floor Service Portal
-            </div>
+            <div className="waiter-brand-title">ALTHAF FOOD COURT</div>
+            <div className="waiter-brand-sub">Waiter Floor Portal</div>
           </div>
         </Link>
 
         {user ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-            {location.pathname !== '/scan' ? (
+          <>
+            <nav className="waiter-desktop-nav" aria-label="Waiter Navigation">
+              {DESKTOP_NAV.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      `waiter-desktop-nav__link ${isActive ? 'is-active' : ''}`
+                    }
+                  >
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                    {item.to === '/orders' && activeOrders.length > 0 ? (
+                      <span
+                        style={{
+                          padding: '0.08rem 0.42rem',
+                          borderRadius: '999px',
+                          background: 'rgba(255,255,255,0.2)',
+                          fontSize: '0.7rem',
+                        }}
+                      >
+                        {activeOrders.length}
+                      </span>
+                    ) : null}
+                  </NavLink>
+                );
+              })}
+            </nav>
+
+            <div className="waiter-topbar__actions">
               <Link
                 to="/scan"
-                className="btn btn-secondary btn-sm"
-                style={{
-                  background: 'rgba(255,255,255,0.12)',
-                  color: '#ffffff',
-                  borderColor: 'rgba(255,255,255,0.28)',
-                }}
+                className="waiter-topbar__icon-btn"
+                title="Open QR Scanner"
+                aria-label="Scan Table QR"
               >
-                <QrCode size={15} /> QR Scanner
+                <QrCode size={15} />
+                <span className="hide-on-xs">Scan</span>
               </Link>
-            ) : null}
 
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.4rem',
-                background: 'rgba(255,255,255,0.12)',
-                border: '1px solid rgba(255,255,255,0.2)',
-                borderRadius: '999px',
-                padding: '0.32rem 0.72rem',
-                fontSize: '0.8rem',
-              }}
-            >
-              <UserCheck size={14} />
-              <span>{user.name}</span>
-              <span style={{ color: '#C7D2E2', fontSize: '0.74rem' }}>({user.adminId})</span>
+              <Link
+                to="/profile"
+                className="waiter-user-chip"
+                title={`${user.name} (${user.adminId})`}
+              >
+                <UserCheck size={14} style={{ flexShrink: 0 }} />
+                <span className="waiter-user-chip__text">{user.adminId}</span>
+              </Link>
+
+              <button
+                type="button"
+                onClick={logout}
+                className="waiter-topbar__icon-btn"
+                title="Logout"
+                aria-label="Logout"
+              >
+                <LogOut size={15} />
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={logout}
-              className="btn btn-sm"
-              style={{
-                background: 'rgba(255,255,255,0.14)',
-                color: '#ffffff',
-                border: '1px solid rgba(255,255,255,0.24)',
-              }}
-            >
-              <LogOut size={14} /> Logout
-            </button>
-          </div>
+          </>
         ) : null}
       </div>
     </header>

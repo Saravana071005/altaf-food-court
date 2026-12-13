@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ChefHat,
   Minus,
   Plus,
+  QrCode,
   Search,
   Send,
   ShoppingBag,
-  AlertCircle,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import { AVAILABILITY } from '../../../../shared/constants/availability.js';
 import { ORDER_STATUS, ORDER_STATUS_LABELS } from '../../../../shared/constants/orderStatus.js';
@@ -22,7 +25,7 @@ import {
   resolveImageUrl,
 } from '../../../../shared/utils/formatters.js';
 import { API_BASE_URL, apiRequest, createWaiterSocket } from '../api/client';
-import WaiterHeader from '../components/WaiterHeader';
+import WaiterShell from '../components/WaiterShell';
 import { useWaiter } from '../context/WaiterContext';
 
 function createClientRequestId() {
@@ -34,7 +37,7 @@ function createClientRequestId() {
 
 export default function TableDetailsPage() {
   const { tableNumber } = useParams();
-  const { user, showToast } = useWaiter();
+  const { user, assignedTables, refreshTables, showToast } = useWaiter();
 
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState('');
@@ -44,10 +47,12 @@ export default function TableDetailsPage() {
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
 
+  const [mobileSection, setMobileSection] = useState('MENU'); // MENU | ORDERS
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showOrderSheet, setShowOrderSheet] = useState(false);
 
-  // Draft order cart with persistent clientRequestId per draft attempt (prevents duplicates on retry)
+  // Draft order cart with persistent clientRequestId per draft attempt (prevents duplicate submissions)
   const [cartMap, setCartMap] = useState({});
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
@@ -75,6 +80,8 @@ export default function TableDetailsPage() {
 
   useEffect(() => {
     setLoading(true);
+    setCartMap({});
+    setShowOrderSheet(false);
     loadTableDetails();
 
     const socket = createWaiterSocket();
@@ -123,20 +130,35 @@ export default function TableDetailsPage() {
         const prod = products.find((p) => p._id === pid);
         if (!prod || qty <= 0) return null;
         const unitPrice = Number(prod.effectivePrice ?? prod.price);
+        const originalUnit = Number(prod.price || unitPrice);
         return {
           ...prod,
           quantity: qty,
           unitPrice,
+          originalUnit,
           lineTotal: unitPrice * qty,
+          originalLineTotal: originalUnit * qty,
         };
       })
       .filter(Boolean);
   }, [cartMap, products]);
 
+  const totalItemsCount = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    [cartItems]
+  );
+
+  const originalSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.originalLineTotal, 0),
+    [cartItems]
+  );
+
   const cartTotal = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.lineTotal, 0),
     [cartItems]
   );
+
+  const offerSavings = Math.max(0, originalSubtotal - cartTotal);
 
   const adjustQty = (prod, delta) => {
     if (delta > 0 && prod.availability === AVAILABILITY.UNAVAILABLE) {
@@ -156,6 +178,7 @@ export default function TableDetailsPage() {
 
   const handleSubmitOrder = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     if (cartItems.length === 0) {
       showToast('Add at least one food item to send an order.', 'warning');
       return;
@@ -176,8 +199,9 @@ export default function TableDetailsPage() {
       showToast(`Order ${res.orderCode} sent to Admin & Kitchen!`, 'success');
       setCartMap({});
       setCustomerNote('');
+      setShowOrderSheet(false);
       clientRequestIdRef.current = createClientRequestId();
-      await loadTableDetails();
+      await Promise.all([loadTableDetails(), refreshTables()]);
     } catch (err) {
       showToast(err.message || 'Failed to place waiter order.', 'error');
     } finally {
@@ -190,7 +214,7 @@ export default function TableDetailsPage() {
     try {
       await apiRequest(`/api/waiter/orders/${order._id}/serve`, { method: 'PATCH' });
       showToast(`Order ${order.orderCode} marked SERVED.`, 'success');
-      await loadTableDetails();
+      await Promise.all([loadTableDetails(), refreshTables()]);
     } catch (err) {
       showToast(err.message || 'Could not mark order served.', 'error');
     } finally {
@@ -205,365 +229,565 @@ export default function TableDetailsPage() {
     return 'status-pill status-pill--active';
   };
 
+  const renderOrderComposerForm = () => (
+    <form onSubmit={handleSubmitOrder} style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        {cartItems.map((it) => (
+          <div
+            key={it._id}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+              padding: '0.45rem 0.55rem',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--bg-primary)',
+            }}
+          >
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--brand-navy)' }}>
+                {it.productName}
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                {formatCurrency(it.unitPrice)} × {it.quantity}
+              </div>
+            </div>
+            <div className="waiter-qty-stepper">
+              <button
+                type="button"
+                className="waiter-qty-btn"
+                aria-label={`Decrease ${it.productName}`}
+                onClick={() => adjustQty(it, -1)}
+              >
+                <Minus size={14} />
+              </button>
+              <strong style={{ minWidth: 18, textAlign: 'center', fontSize: '0.86rem' }}>{it.quantity}</strong>
+              <button
+                type="button"
+                className="waiter-qty-btn waiter-qty-btn--plus"
+                aria-label={`Increase ${it.productName}`}
+                onClick={() => adjustQty(it, 1)}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+            <strong style={{ minWidth: 58, textAlign: 'right', fontSize: '0.88rem', color: 'var(--brand-navy)' }}>
+              {formatCurrency(it.lineTotal)}
+            </strong>
+          </div>
+        ))}
+      </div>
+
+      <div
+        style={{
+          borderTop: '1px solid var(--border-default)',
+          borderBottom: '1px solid var(--border-default)',
+          padding: '0.6rem 0',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.3rem',
+          fontSize: '0.86rem',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+          <span>Subtotal ({totalItemsCount} items)</span>
+          <span>{formatCurrency(originalSubtotal)}</span>
+        </div>
+        {offerSavings > 0 ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--status-available-text)', fontWeight: 600 }}>
+            <span>Offer Savings</span>
+            <span>−{formatCurrency(offerSavings)}</span>
+          </div>
+        ) : null}
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.02rem', color: 'var(--brand-navy)' }}>
+          <span>Order Total</span>
+          <span>{formatCurrency(cartTotal)}</span>
+        </div>
+      </div>
+
+      <input
+        type="text"
+        className="input-field"
+        placeholder="Guest Name (optional)"
+        value={customerName}
+        onChange={(e) => setCustomerName(e.target.value)}
+      />
+      <input
+        type="tel"
+        inputMode="numeric"
+        className="input-field"
+        placeholder="Guest Mobile (optional 10-digit)"
+        value={customerMobile}
+        onChange={(e) => setCustomerMobile(e.target.value)}
+      />
+      <input
+        type="text"
+        className="input-field"
+        placeholder="Kitchen note (e.g. less spicy)"
+        value={customerNote}
+        onChange={(e) => setCustomerNote(e.target.value)}
+      />
+
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        {['CASH', 'UPI'].map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setPaymentMethod(m)}
+            className={`btn btn-touch ${paymentMethod === m ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ flex: 1 }}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+
+      <button type="submit" className="btn btn-primary btn-touch" disabled={submitting} style={{ width: '100%' }}>
+        <Send size={16} /> {submitting ? 'Sending Order...' : `Send to Kitchen (${formatCurrency(cartTotal)})`}
+      </button>
+    </form>
+  );
+
+  const renderActiveOrdersList = () => (
+    <section className="card" style={{ padding: '0.95rem' }}>
+      <h2 className="waiter-section-title" style={{ marginBottom: '0.75rem' }}>
+        <ChefHat size={17} /> Table Orders ({activeOrders.length})
+      </h2>
+
+      {activeOrders.length === 0 ? (
+        <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+          No active orders on {formatTableLabel(Number(tableNumber))} yet.
+        </p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          {activeOrders.map((ord) => (
+            <div
+              key={ord._id}
+              style={{
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '0.75rem',
+                background: 'var(--bg-primary)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <strong style={{ color: 'var(--brand-navy)' }}>{ord.orderCode}</strong>
+                <span className={orderStatusClass(ord.orderStatus)}>
+                  {ORDER_STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
+                </span>
+              </div>
+
+              <div style={{ fontSize: '0.84rem', marginBottom: 6 }}>
+                {(ord.items || []).map((i, idx) => (
+                  <div key={idx}>
+                    {i.productName} × {i.quantity}
+                  </div>
+                ))}
+              </div>
+
+              {ord.customerNote ? (
+                <div style={{ fontSize: '0.76rem', color: '#92400e', marginBottom: 4 }}>
+                  Note: {ord.customerNote}
+                </div>
+              ) : null}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                <span>
+                  {ord.paymentMethod} • {ord.paymentStatus} • {formatOrderTime(ord.createdAt)}
+                </span>
+                <strong style={{ color: 'var(--brand-navy)' }}>{formatCurrency(ord.totalAmount)}</strong>
+              </div>
+
+              {ord.orderStatus === ORDER_STATUS.READY ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-touch"
+                  style={{ width: '100%', marginTop: 8 }}
+                  disabled={servingId === ord._id}
+                  onClick={() => handleMarkServed(ord)}
+                >
+                  <CheckCircle2 size={15} />
+                  {servingId === ord._id ? 'Updating...' : 'Mark Served'}
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {recentOrders.length > 0 ? (
+        <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-default)' }}>
+          <h3 style={{ margin: '0 0 0.5rem', fontSize: '0.9rem', color: 'var(--brand-navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <UtensilsCrossed size={14} /> Recent History
+          </h3>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: '0.8rem' }}>
+            {recentOrders.slice(0, 5).map((ord) => (
+              <div key={ord._id} style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                <span>
+                  {ord.orderCode} ({ord.orderStatus})
+                </span>
+                <strong>{formatCurrency(ord.totalAmount)}</strong>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+
   if (loading) {
     return (
-      <div className="waiter-shell">
-        <WaiterHeader />
-        <main className="waiter-main">
-          <div className="card" style={{ padding: '2rem', textAlign: 'center' }}>
-            Loading Table {tableNumber} details...
-          </div>
-        </main>
-      </div>
+      <WaiterShell>
+        <div className="card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+          Loading Table 0{tableNumber} details...
+        </div>
+      </WaiterShell>
     );
   }
 
   if (accessError) {
     return (
-      <div className="waiter-shell">
-        <WaiterHeader />
-        <main className="waiter-main">
-          <div className="card" style={{ maxWidth: 520, margin: '2rem auto', padding: '1.75rem', textAlign: 'center' }}>
-            <AlertCircle size={36} color="#b91c1c" style={{ marginBottom: '0.6rem' }} />
-            <h2 style={{ margin: '0 0 0.5rem', color: 'var(--color-navy)' }}>Table Access Restricted</h2>
-            <p style={{ color: 'var(--color-muted)', marginBottom: '1.15rem' }}>{accessError}</p>
-            <Link to="/scan" className="btn btn-primary">
-              <ArrowLeft size={15} /> Return to QR Scanner
+      <WaiterShell>
+        <div className="card" style={{ maxWidth: 480, margin: '1rem auto', padding: '1.5rem', textAlign: 'center' }}>
+          <AlertCircle size={36} color="#b91c1c" style={{ margin: '0 auto 0.6rem' }} />
+          <h2 style={{ margin: '0 0 0.45rem', color: 'var(--brand-navy)' }}>Table Access Restricted</h2>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', marginBottom: '1.1rem' }}>
+            {accessError}
+          </p>
+          <div style={{ display: 'flex', gap: '0.55rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link to="/scan" className="btn btn-primary btn-touch">
+              <QrCode size={15} /> Scan Table QR
+            </Link>
+            <Link to="/tables" className="btn btn-secondary btn-touch">
+              <ArrowLeft size={15} /> All Tables
             </Link>
           </div>
-        </main>
-      </div>
+        </div>
+      </WaiterShell>
     );
   }
 
   return (
-    <div className="waiter-shell">
-      <WaiterHeader />
-
-      <main className="waiter-main">
-        {/* Table Status Banner */}
-        <div
-          className="card"
-          style={{
-            padding: '1rem 1.2rem',
-            marginBottom: '1.1rem',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
-          }}
-        >
-          <div>
+    <WaiterShell hasCartBar={cartItems.length > 0 && !showOrderSheet}>
+      {/* Quick Table Switcher Strip if multiple tables unlocked */}
+      {assignedTables.length > 1 ? (
+        <div className="waiter-scroll-chips" style={{ marginBottom: '0.7rem' }}>
+          {assignedTables.map((t) => (
             <Link
-              to="/scan"
+              key={t.tableNumber}
+              to={`/table/${t.tableNumber}`}
+              className={`btn btn-sm ${Number(t.tableNumber) === Number(tableNumber) ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ whiteSpace: 'nowrap', minHeight: 36 }}
+            >
+              {formatTableLabel(t.tableNumber)}
+            </Link>
+          ))}
+        </div>
+      ) : null}
+
+      {/* Table Status Banner */}
+      <section
+        className="card"
+        style={{
+          padding: '0.9rem 1rem',
+          marginBottom: '0.85rem',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '0.65rem',
+        }}
+      >
+        <div>
+          <Link
+            to="/tables"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: '0.78rem',
+              color: 'var(--text-secondary)',
+              fontWeight: 600,
+              marginBottom: 4,
+            }}
+          >
+            <ArrowLeft size={13} /> All Tables
+          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <h1
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: '0.82rem',
-                color: 'var(--color-muted)',
-                textDecoration: 'none',
-                marginBottom: 4,
+                margin: 0,
+                fontFamily: 'var(--font-heading)',
+                fontSize: '1.25rem',
+                color: 'var(--brand-navy)',
               }}
             >
-              <ArrowLeft size={14} /> Back to Scanner
-            </Link>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-              <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.45rem', color: 'var(--color-navy)' }}>
-                {formatTableLabel(tableData?.tableNumber || Number(tableNumber))}
-              </h1>
-              <span className="status-pill status-pill--assigned">
-                {TABLE_ENGAGEMENT_LABELS[tableData?.engagementStatus] || tableData?.engagementStatus}
-              </span>
-            </div>
-            <div style={{ fontSize: '0.84rem', color: 'var(--color-muted)', marginTop: 3 }}>
-              Waiter:{' '}
-              <strong>
-                {tableData?.assignedWaiter?.name || user?.name} (
-                {tableData?.assignedWaiter?.waiterId || user?.adminId})
-              </strong>
-              {tableData?.waiterScannedAt ? ` • Scanned ${formatOrderTime(tableData.waiterScannedAt)}` : ''}
-            </div>
+              {formatTableLabel(tableData?.tableNumber || Number(tableNumber))}
+            </h1>
+            <span className="status-pill status-pill--assigned">
+              {TABLE_ENGAGEMENT_LABELS[tableData?.engagementStatus] || tableData?.engagementStatus}
+            </span>
           </div>
-
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--color-muted)' }}>Active Table Total</div>
-            <strong style={{ fontSize: '1.25rem', color: 'var(--color-navy)' }}>
-              {formatCurrency(tableData?.totalActiveAmount || 0)}
+          <div style={{ fontSize: '0.79rem', color: 'var(--text-secondary)', marginTop: 3 }}>
+            Waiter:{' '}
+            <strong style={{ color: 'var(--brand-navy)' }}>
+              {tableData?.assignedWaiter?.name || user?.name} (
+              {tableData?.assignedWaiter?.waiterId || user?.adminId})
             </strong>
+            {tableData?.waiterScannedAt ? ` • ${formatOrderTime(tableData.waiterScannedAt)}` : ''}
           </div>
         </div>
 
-        <div className="waiter-table-workspace">
-          {/* Left column: Menu selection */}
-          <div>
-            <div className="card" style={{ padding: '1rem', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.75rem' }}>
-                <div style={{ position: 'relative', flex: 1, minWidth: 200 }}>
-                  <Search
-                    size={15}
-                    style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-muted)' }}
-                  />
-                  <input
-                    type="text"
-                    className="input-field"
-                    style={{ paddingLeft: 32 }}
-                    placeholder="Search food items..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-              </div>
+        <div style={{ textAlign: 'right' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>Table Running Bill</div>
+          <strong style={{ fontSize: '1.15rem', color: 'var(--brand-navy)' }}>
+            {formatCurrency(tableData?.totalActiveAmount || 0)}
+          </strong>
+        </div>
+      </section>
 
-              <div style={{ display: 'flex', gap: '0.45rem', overflowX: 'auto', paddingBottom: 4 }}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory('ALL')}
-                  className={`btn btn-sm ${selectedCategory === 'ALL' ? 'btn-primary' : 'btn-secondary'}`}
-                >
-                  All
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat._id}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat.name)}
-                    className={`btn btn-sm ${selectedCategory === cat.name ? 'btn-primary' : 'btn-secondary'}`}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
-              </div>
+      {/* Mobile Sub-Tabs: Menu vs Active Orders */}
+      <div
+        className="waiter-mobile-mode-tabs"
+        style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.85rem' }}
+      >
+        <button
+          type="button"
+          className={`btn btn-touch ${mobileSection === 'MENU' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1 }}
+          onClick={() => setMobileSection('MENU')}
+        >
+          <UtensilsCrossed size={15} /> Menu ({filteredProducts.length})
+        </button>
+        <button
+          type="button"
+          className={`btn btn-touch ${mobileSection === 'ORDERS' ? 'btn-primary' : 'btn-secondary'}`}
+          style={{ flex: 1 }}
+          onClick={() => setMobileSection('ORDERS')}
+        >
+          <ChefHat size={15} /> Orders ({activeOrders.length})
+        </button>
+      </div>
+
+      <div className="waiter-table-workspace">
+        {/* Menu Column (always visible on desktop >=960px; toggled via Menu/Orders tabs on mobile) */}
+        <div className={mobileSection === 'ORDERS' ? 'waiter-hide-on-mobile' : ''}>
+          <div className="card" style={{ padding: '0.85rem', marginBottom: '0.85rem' }}>
+            <div style={{ position: 'relative', marginBottom: '0.65rem' }}>
+              <Search
+                size={15}
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  color: 'var(--text-secondary)',
+                }}
+              />
+              <input
+                type="text"
+                className="input-field"
+                style={{ paddingLeft: 34 }}
+                placeholder="Search dishes..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
             </div>
 
-            <div className="menu-cards-grid">
-              {filteredProducts.map((prod) => {
-                const qty = Number(cartMap[prod._id] || 0);
-                const unavailable = prod.availability === AVAILABILITY.UNAVAILABLE;
-                const effectivePrice = Number(prod.effectivePrice ?? prod.price);
-                return (
-                  <article key={prod._id} className="waiter-product-card">
-                    <div>
-                      <img
-                        src={resolveImageUrl(prod.imageUrl, API_BASE_URL)}
-                        alt={prod.productName}
-                        className="waiter-product-card__img"
-                      />
-                      <div style={{ padding: '0.7rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                          <strong style={{ fontSize: '0.92rem', color: 'var(--color-navy)' }}>
-                            {prod.productName}
-                          </strong>
-                          <span
-                            style={{
-                              fontSize: '0.68rem',
-                              fontWeight: 700,
-                              padding: '0.15rem 0.42rem',
-                              borderRadius: '999px',
-                              background: unavailable ? '#fef2f2' : '#ecfdf5',
-                              color: unavailable ? '#991b1b' : '#065f46',
-                            }}
-                          >
-                            {prod.availability}
-                          </span>
-                        </div>
+            <div className="waiter-scroll-chips">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('ALL')}
+                className={`btn btn-sm ${selectedCategory === 'ALL' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ minHeight: 36 }}
+              >
+                All
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat._id}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.name)}
+                  className={`btn btn-sm ${selectedCategory === cat.name ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ minHeight: 36 }}
+                >
+                  {cat.name}
+                </button>
+              ))}
+            </div>
+          </div>
 
-                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <strong style={{ color: 'var(--color-navy)', fontSize: '0.96rem' }}>
-                            {formatCurrency(effectivePrice)}
-                          </strong>
-                          {prod.hasActiveOffer ? (
-                            <span style={{ textDecoration: 'line-through', color: 'var(--color-muted)', fontSize: '0.78rem' }}>
-                              {formatCurrency(prod.price)}
-                            </span>
-                          ) : null}
-                        </div>
+          <div className="menu-cards-grid">
+            {filteredProducts.map((prod) => {
+              const qty = Number(cartMap[prod._id] || 0);
+              const unavailable = prod.availability === AVAILABILITY.UNAVAILABLE;
+              const effectivePrice = Number(prod.effectivePrice ?? prod.price);
+              return (
+                <article
+                  key={prod._id}
+                  className={`waiter-product-card ${unavailable ? 'waiter-product-card--unavailable' : ''}`}
+                >
+                  <img
+                    src={resolveImageUrl(prod.imageUrl, API_BASE_URL)}
+                    alt={prod.productName}
+                    className="waiter-product-card__img"
+                    loading="lazy"
+                  />
+                  <div className="waiter-product-card__body">
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                        <strong style={{ fontSize: '0.9rem', color: 'var(--brand-navy)', lineHeight: 1.25 }}>
+                          {prod.productName}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: '0.64rem',
+                            fontWeight: 700,
+                            padding: '0.14rem 0.42rem',
+                            borderRadius: '999px',
+                            flexShrink: 0,
+                            background: unavailable ? '#fef2f2' : '#ecfdf5',
+                            color: unavailable ? '#991b1b' : '#065f46',
+                          }}
+                        >
+                          {prod.availability}
+                        </span>
                       </div>
                     </div>
 
-                    <div style={{ padding: '0 0.7rem 0.7rem' }}>
+                    <div className="waiter-product-card__actions">
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, flexWrap: 'wrap' }}>
+                        <strong style={{ color: 'var(--brand-navy)', fontSize: '0.96rem' }}>
+                          {formatCurrency(effectivePrice)}
+                        </strong>
+                        {prod.hasActiveOffer ? (
+                          <span style={{ textDecoration: 'line-through', color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                            {formatCurrency(prod.price)}
+                          </span>
+                        ) : null}
+                      </div>
+
                       {qty === 0 ? (
                         <button
                           type="button"
                           disabled={unavailable}
                           onClick={() => adjustQty(prod, 1)}
                           className="btn btn-primary btn-sm"
-                          style={{ width: '100%' }}
+                          style={{ minHeight: 38, padding: '0.42rem 0.8rem' }}
                         >
-                          <Plus size={14} /> {unavailable ? 'Unavailable' : 'Add Item'}
+                          <Plus size={14} /> {unavailable ? 'Out' : 'Add'}
                         </button>
                       ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => adjustQty(prod, -1)}>
+                        <div className="waiter-qty-stepper">
+                          <button
+                            type="button"
+                            className="waiter-qty-btn"
+                            aria-label={`Remove ${prod.productName}`}
+                            onClick={() => adjustQty(prod, -1)}
+                          >
                             <Minus size={14} />
                           </button>
-                          <strong>{qty}</strong>
-                          <button type="button" className="btn btn-primary btn-sm" onClick={() => adjustQty(prod, 1)}>
+                          <strong style={{ minWidth: 18, textAlign: 'center', fontSize: '0.88rem' }}>{qty}</strong>
+                          <button
+                            type="button"
+                            className="waiter-qty-btn waiter-qty-btn--plus"
+                            aria-label={`Add ${prod.productName}`}
+                            onClick={() => adjustQty(prod, 1)}
+                          >
                             <Plus size={14} />
                           </button>
                         </div>
                       )}
                     </div>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right column: New order cart + Active table orders */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            <section className="card" style={{ padding: '1rem' }}>
-              <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.05rem', color: 'var(--color-navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <ShoppingBag size={17} /> New Table Order ({cartItems.length})
-              </h2>
-
-              {cartItems.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--color-muted)' }}>
-                  Select food items from the menu to compose an order for Table 0{tableNumber}.
-                </p>
-              ) : (
-                <form onSubmit={handleSubmitOrder} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                    {cartItems.map((it) => (
-                      <div key={it._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.86rem' }}>
-                        <span>
-                          {it.productName} × {it.quantity}
-                        </span>
-                        <strong>{formatCurrency(it.lineTotal)}</strong>
-                      </div>
-                    ))}
                   </div>
-
-                  <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.6rem', display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-navy)' }}>
-                    <span>Order Total</span>
-                    <span>{formatCurrency(cartTotal)}</span>
-                  </div>
-
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="Guest Name (optional)"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="Guest Mobile (optional 10-digit)"
-                    value={customerMobile}
-                    onChange={(e) => setCustomerMobile(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="Kitchen note (e.g. less spicy)"
-                    value={customerNote}
-                    onChange={(e) => setCustomerNote(e.target.value)}
-                  />
-
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    {['CASH', 'UPI'].map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setPaymentMethod(m)}
-                        className={`btn btn-sm ${paymentMethod === m ? 'btn-primary' : 'btn-secondary'}`}
-                        style={{ flex: 1 }}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-
-                  <button type="submit" className="btn btn-primary" disabled={submitting}>
-                    <Send size={15} /> {submitting ? 'Sending Order...' : 'Send Order'}
-                  </button>
-                </form>
-              )}
-            </section>
-
-            <section className="card" style={{ padding: '1rem' }}>
-              <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.05rem', color: 'var(--color-navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <ChefHat size={17} /> Active Table Orders ({activeOrders.length})
-              </h2>
-
-              {activeOrders.length === 0 ? (
-                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--color-muted)' }}>
-                  No active orders on this table yet.
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  {activeOrders.map((ord) => (
-                    <div
-                      key={ord._id}
-                      style={{
-                        border: '1px solid var(--color-border)',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: '0.75rem',
-                        background: 'var(--color-bg)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                        <strong style={{ color: 'var(--color-navy)' }}>{ord.orderCode}</strong>
-                        <span className={orderStatusClass(ord.orderStatus)}>
-                          {ORDER_STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
-                        </span>
-                      </div>
-
-                      <div style={{ fontSize: '0.84rem', marginBottom: 6 }}>
-                        {(ord.items || []).map((i, idx) => (
-                          <div key={idx}>
-                            {i.productName} × {i.quantity}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--color-muted)' }}>
-                        <span>
-                          {ord.paymentMethod} • {ord.paymentStatus} • {formatOrderTime(ord.createdAt)}
-                        </span>
-                        <strong style={{ color: 'var(--color-navy)' }}>{formatCurrency(ord.totalAmount)}</strong>
-                      </div>
-
-                      {ord.orderStatus === ORDER_STATUS.READY ? (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          style={{ width: '100%', marginTop: 8 }}
-                          disabled={servingId === ord._id}
-                          onClick={() => handleMarkServed(ord)}
-                        >
-                          <CheckCircle2 size={14} />{' '}
-                          {servingId === ord._id ? 'Updating...' : 'Mark Served'}
-                        </button>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {recentOrders.length > 0 ? (
-              <section className="card" style={{ padding: '1rem' }}>
-                <h3 style={{ margin: '0 0 0.6rem', fontSize: '0.96rem', color: 'var(--color-navy)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <UtensilsCrossed size={15} /> Recent Table History
-                </h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.82rem' }}>
-                  {recentOrders.slice(0, 5).map((ord) => (
-                    <div key={ord._id} style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-muted)' }}>
-                      <span>
-                        {ord.orderCode} ({ord.orderStatus})
-                      </span>
-                      <span>{formatCurrency(ord.totalAmount)}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
+                </article>
+              );
+            })}
           </div>
         </div>
-      </main>
-    </div>
+
+        {mobileSection === 'ORDERS' ? (
+          <div className="waiter-mobile-only-orders">{renderActiveOrdersList()}</div>
+        ) : null}
+
+        {/* Right Column on Desktop (Hidden on narrow screens where mobile drawer + Orders tab handles it) */}
+        <div className="waiter-desktop-cart-col waiter-desktop-cart-panel">
+          <section className="card" style={{ padding: '1rem' }}>
+            <h2 className="waiter-section-title" style={{ marginBottom: '0.75rem' }}>
+              <ShoppingBag size={17} /> New Table Order ({totalItemsCount})
+            </h2>
+            {cartItems.length === 0 ? (
+              <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
+                Tap Add on dishes to build an order for {formatTableLabel(Number(tableNumber))}.
+              </p>
+            ) : (
+              renderOrderComposerForm()
+            )}
+          </section>
+
+          {renderActiveOrdersList()}
+        </div>
+      </div>
+
+      {/* Sticky Floating Mobile Cart Summary Bar */}
+      {cartItems.length > 0 && !showOrderSheet ? (
+        <div className="waiter-sticky-cart-bar">
+          <div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--brand-silver)' }}>
+              {formatTableLabel(Number(tableNumber))} • {totalItemsCount}{' '}
+              {totalItemsCount === 1 ? 'item' : 'items'}
+            </div>
+            <strong style={{ fontSize: '1.05rem', color: '#ffffff' }}>
+              {formatCurrency(cartTotal)}
+            </strong>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ minHeight: 42, padding: '0.5rem 0.9rem' }}
+            onClick={() => setShowOrderSheet(true)}
+          >
+            Review Order <ArrowRight size={15} />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Mobile Order Summary Bottom Sheet */}
+      {showOrderSheet ? (
+        <div
+          className="waiter-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Review and Send Order"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowOrderSheet(false);
+          }}
+        >
+          <div className="waiter-sheet">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <h2 className="waiter-section-title">
+                <ShoppingBag size={17} /> {formatTableLabel(Number(tableNumber))} Order
+              </h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label="Close order summary"
+                onClick={() => setShowOrderSheet(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {cartItems.length === 0 ? (
+              <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                Your draft order is empty.
+              </p>
+            ) : (
+              renderOrderComposerForm()
+            )}
+          </div>
+        </div>
+      ) : null}
+    </WaiterShell>
   );
 }

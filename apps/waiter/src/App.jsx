@@ -2,7 +2,11 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 import { WaiterProvider, useWaiter } from './context/WaiterContext';
+import ActiveOrdersPage from './pages/ActiveOrdersPage';
+import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
+import NewOrderRouterPage from './pages/NewOrderRouterPage';
+import ProfilePage from './pages/ProfilePage';
 import QrNoticePage from './pages/QrNoticePage';
 import ScannerPage from './pages/ScannerPage';
 import TableDetailsPage from './pages/TableDetailsPage';
@@ -14,7 +18,7 @@ function RequireWaiterAuth({ children }) {
   if (authChecking) {
     return (
       <div className="waiter-login-screen">
-        <div className="card" style={{ padding: '1.5rem 2rem' }}>
+        <div className="card" style={{ padding: '1.5rem 2rem', color: 'var(--brand-navy)', fontWeight: 600 }}>
           Verifying Waiter Session...
         </div>
       </div>
@@ -23,7 +27,7 @@ function RequireWaiterAuth({ children }) {
 
   if (!user) {
     const search = location.search || '';
-    // If an unauthenticated visitor hits /scan?t=... (e.g., customer camera), show harmless staff-only notice rather than internal portal!
+    // Unauthenticated camera scans of ?t=... see only harmless staff-only notice
     if (location.pathname === '/scan' && search) {
       return <QrNoticePage />;
     }
@@ -62,10 +66,34 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/qr-notice" element={<QrNoticePage />} />
           <Route
+            path="/home"
+            element={
+              <RequireWaiterAuth>
+                <HomePage />
+              </RequireWaiterAuth>
+            }
+          />
+          <Route
+            path="/tables"
+            element={
+              <RequireWaiterAuth>
+                <ScannerPage />
+              </RequireWaiterAuth>
+            }
+          />
+          <Route
             path="/scan"
             element={
               <RequireWaiterAuth>
                 <ScannerPage />
+              </RequireWaiterAuth>
+            }
+          />
+          <Route
+            path="/order"
+            element={
+              <RequireWaiterAuth>
+                <NewOrderRouterPage />
               </RequireWaiterAuth>
             }
           />
@@ -78,14 +106,30 @@ export default function App() {
             }
           />
           <Route
-            path="/"
+            path="/orders"
             element={
               <RequireWaiterAuth>
-                <ScannerPage />
+                <ActiveOrdersPage />
               </RequireWaiterAuth>
             }
           />
-          <Route path="*" element={<Navigate to="/scan" replace />} />
+          <Route
+            path="/profile"
+            element={
+              <RequireWaiterAuth>
+                <ProfilePage />
+              </RequireWaiterAuth>
+            }
+          />
+          <Route
+            path="/"
+            element={
+              <RequireWaiterAuth>
+                <HomePage />
+              </RequireWaiterAuth>
+            }
+          />
+          <Route path="*" element={<Navigate to="/home" replace />} />
         </Routes>
         <ToastViewport />
       </BrowserRouter>

@@ -8,7 +8,7 @@ export default function LoginPage() {
   const { user, login } = useWaiter();
   const navigate = useNavigate();
   const location = useLocation();
-  const fromPath = location.state?.from || '/scan';
+  const fromPath = location.state?.from || '/home';
 
   const [waiterId, setWaiterId] = useState('');
   const [password, setPassword] = useState('');
@@ -57,9 +57,9 @@ export default function LoginPage() {
           <h1
             style={{
               margin: '0.55rem 0 0',
-              fontFamily: 'var(--font-display)',
-              fontSize: '1.35rem',
-              color: 'var(--color-navy)',
+              fontFamily: 'var(--font-heading)',
+              fontSize: '1.3rem',
+              color: 'var(--brand-navy)',
             }}
           >
             ALTHAF FOOD COURT
@@ -73,7 +73,7 @@ export default function LoginPage() {
               padding: '0.2rem 0.65rem',
               borderRadius: '999px',
               background: '#eef2f7',
-              color: 'var(--color-navy)',
+              color: 'var(--brand-navy)',
               fontSize: '0.76rem',
               fontWeight: 600,
             }}
@@ -151,7 +151,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
+          <button type="submit" className="btn btn-primary btn-touch" disabled={submitting} style={{ width: '100%' }}>
             <KeyRound size={16} /> {submitting ? 'Signing In...' : 'Sign In as Waiter'}
           </button>
         </form>
@@ -161,7 +161,7 @@ export default function LoginPage() {
             marginTop: '1rem',
             marginBottom: 0,
             fontSize: '0.78rem',
-            color: 'var(--color-muted)',
+            color: 'var(--text-secondary)',
             textAlign: 'center',
           }}
         >

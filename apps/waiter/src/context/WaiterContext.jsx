@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { ORDER_STATUS } from '../../../../shared/constants/orderStatus.js';
 import {
   apiRequest,
   createWaiterSocket,
@@ -13,6 +14,8 @@ export function WaiterProvider({ children }) {
   const [authChecking, setAuthChecking] = useState(true);
   const [tables, setTables] = useState([]);
   const [tablesLoading, setTablesLoading] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [toasts, setToasts] = useState([]);
 
   const showToast = useCallback((message, type = 'info') => {
@@ -32,8 +35,10 @@ export function WaiterProvider({ children }) {
     setTablesLoading(true);
     try {
       const data = await apiRequest('/api/waiter/tables');
-      setTables(data.tables || []);
-      return data.tables || [];
+      const nextTables = data.tables || [];
+      setTables(nextTables);
+      setLastSyncedAt(data.generatedAt || new Date().toISOString());
+      return nextTables;
     } catch (err) {
       if (err.status === 401 || err.status === 403) {
         setWaiterToken('');
@@ -72,6 +77,7 @@ export function WaiterProvider({ children }) {
   useEffect(() => {
     if (!user) {
       setTables([]);
+      setSocketConnected(false);
       return undefined;
     }
 
@@ -83,9 +89,24 @@ export function WaiterProvider({ children }) {
       if (mounted) refreshTables();
     };
 
-    socket.on('connect', syncNow);
+    const handleConnect = () => {
+      if (mounted) {
+        setSocketConnected(true);
+        refreshTables();
+      }
+    };
+    const handleDisconnect = () => {
+      if (mounted) setSocketConnected(false);
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
     socket.on('table:updated', syncNow);
     socket.on('table:monitoring:updated', syncNow);
+    socket.on('new_order', syncNow);
+    socket.on('order_updated', syncNow);
+    socket.on('order:updated', syncNow);
+    socket.on('kitchen:order:updated', syncNow);
     socket.on('waiter:assignment:changed', (payload) => {
       if (!mounted) return;
       refreshTables();
@@ -100,9 +121,14 @@ export function WaiterProvider({ children }) {
 
     return () => {
       mounted = false;
-      socket.off('connect', syncNow);
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
       socket.off('table:updated', syncNow);
       socket.off('table:monitoring:updated', syncNow);
+      socket.off('new_order', syncNow);
+      socket.off('order_updated', syncNow);
+      socket.off('order:updated', syncNow);
+      socket.off('kitchen:order:updated', syncNow);
       socket.off('waiter:assignment:changed');
       socket.disconnect();
       window.clearInterval(poll);
@@ -149,11 +175,61 @@ export function WaiterProvider({ children }) {
     [refreshTables]
   );
 
+  const markOrderServed = useCallback(
+    async (order) => {
+      const updated = await apiRequest(`/api/waiter/orders/${order._id}/serve`, {
+        method: 'PATCH',
+      });
+      showToast(`Order ${order.orderCode} marked SERVED.`, 'success');
+      await refreshTables();
+      return updated;
+    },
+    [refreshTables, showToast]
+  );
+
+  const derivedStats = useMemo(() => {
+    const assignedTables = tables.filter((t) => user?.role === 'ADMIN' || t.isAssignedToMe);
+    const activeOrders = assignedTables
+      .flatMap((t) =>
+        (t.activeOrders || []).map((ord) => ({
+          ...ord,
+          tableNumber: ord.tableNumber || t.tableNumber,
+        }))
+      )
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const pendingOrders = activeOrders.filter(
+      (o) => o.orderStatus === ORDER_STATUS.NEW || o.orderStatus === ORDER_STATUS.PENDING
+    );
+    const kitchenOrders = activeOrders.filter(
+      (o) =>
+        o.orderStatus === ORDER_STATUS.ACCEPTED ||
+        o.orderStatus === ORDER_STATUS.PREPARING ||
+        o.orderStatus === ORDER_STATUS.READY
+    );
+    const readyOrders = activeOrders.filter((o) => o.orderStatus === ORDER_STATUS.READY);
+    const servedOrders = activeOrders.filter((o) => o.orderStatus === ORDER_STATUS.SERVED);
+
+    return {
+      assignedTables,
+      activeOrders,
+      pendingOrders,
+      kitchenOrders,
+      readyOrders,
+      servedOrders,
+      availableTablesCount: tables.filter(
+        (t) => (t.engagementStatus || t.occupancyStatus) === 'AVAILABLE'
+      ).length,
+    };
+  }, [tables, user]);
+
   const value = {
     user,
     authChecking,
     tables,
     tablesLoading,
+    lastSyncedAt,
+    socketConnected,
     toasts,
     showToast,
     dismissToast,
@@ -161,6 +237,8 @@ export function WaiterProvider({ children }) {
     logout,
     refreshTables,
     scanQrToken,
+    markOrderServed,
+    ...derivedStats,
   };
 
   return <WaiterContext.Provider value={value}>{children}</WaiterContext.Provider>;

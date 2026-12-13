@@ -43,7 +43,7 @@ export default function QrNoticePage() {
             height: 52,
             borderRadius: '50%',
             background: '#eef2f7',
-            color: 'var(--color-navy)',
+            color: 'var(--brand-navy)',
             display: 'grid',
             placeItems: 'center',
             margin: '0 auto 0.9rem',
@@ -55,15 +55,15 @@ export default function QrNoticePage() {
         <h1
           style={{
             margin: '0 0 0.5rem',
-            fontFamily: 'var(--font-display)',
+            fontFamily: 'var(--font-heading)',
             fontSize: '1.22rem',
-            color: 'var(--color-navy)',
+            color: 'var(--brand-navy)',
           }}
         >
           ALTHAF FOOD COURT
         </h1>
 
-        <p style={{ margin: '0 0 0.75rem', fontSize: '0.96rem', fontWeight: 600, color: 'var(--color-text)' }}>
+        <p style={{ margin: '0 0 0.75rem', fontSize: '0.96rem', fontWeight: 600, color: 'var(--text-primary)' }}>
           {notice.message}
         </p>
 
@@ -73,9 +73,9 @@ export default function QrNoticePage() {
               display: 'inline-block',
               padding: '0.35rem 0.85rem',
               borderRadius: '999px',
-              background: 'var(--color-bg)',
-              border: '1px solid var(--color-border)',
-              color: 'var(--color-muted)',
+              background: 'var(--bg-primary)',
+              border: '1px solid var(--border-default)',
+              color: 'var(--text-secondary)',
               fontSize: '0.82rem',
               fontWeight: 600,
               marginBottom: '1.2rem',
@@ -87,7 +87,7 @@ export default function QrNoticePage() {
           <div style={{ marginBottom: '1rem' }} />
         )}
 
-        <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1rem' }}>
+        <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: '1rem' }}>
           <Link
             to="/login"
             state={{ from: `${location.pathname}${location.search || ''}` }}
