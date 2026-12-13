@@ -1,66 +1,115 @@
+import { withMongoTransaction } from '../config/db.js';
 import { Setting } from '../models/Setting.js';
+import { recordAuditLog } from '../services/auditService.js';
 import { deleteCloudinaryAsset, uploadImageBuffer } from '../services/cloudinaryService.js';
 import { emitRealtimeEvent } from '../services/socketService.js';
 import { asyncHandler, sendSuccess } from '../utils/apiResponse.js';
 
+function formatSettings(doc) {
+  return {
+    _id: String(doc._id),
+    key: doc.key || 'restaurant',
+    restaurantName: doc.restaurantName || 'ALTHAF FOOD COURT',
+    tagline: doc.tagline || 'Freshly Cooked • Dine-In & Takeaway',
+    address: doc.address || 'Main Food Court Street',
+    phone: doc.phone || '+91 98765 43210',
+    openingHours: doc.openingHours || '11:30 AM – 11:30 PM',
+    serviceRadiusKm: Number(doc.serviceRadiusKm || 5),
+    upiId: doc.upiId || '',
+    upiMerchantName: doc.upiMerchantName || 'ALTHAF FOOD COURT',
+    upiQrImageUrl: doc.upiQrImageUrl || '',
+    upiQrPublicId: doc.upiQrPublicId || '',
+    orderingAppUrl: doc.orderingAppUrl || '',
+    waiterAppUrl: doc.waiterAppUrl || '',
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+}
+
 export const getSettings = asyncHandler(async (req, res) => {
-  let settings = await Setting.findOne({ key: 'restaurant' }).lean();
-  if (!settings) {
-    settings = await Setting.create({ key: 'restaurant' });
-  }
-  return sendSuccess(res, settings);
+  const doc = await Setting.findOneAndUpdate(
+    { key: 'restaurant' },
+    { $setOnInsert: { key: 'restaurant' } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+  ).lean();
+  return sendSuccess(res, formatSettings(doc));
 });
 
 export const updateSettings = asyncHandler(async (req, res) => {
-  let settings = await Setting.findOne({ key: 'restaurant' });
-  if (!settings) {
-    settings = new Setting({ key: 'restaurant' });
+  const current = await Setting.findOneAndUpdate(
+    { key: 'restaurant' },
+    { $setOnInsert: { key: 'restaurant' } },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+  );
+
+  if (req.body?.restaurantName !== undefined) {
+    current.restaurantName = String(req.body.restaurantName).trim();
   }
-
-  const fields = [
-    'restaurantName',
-    'tagline',
-    'address',
-    'phone',
-    'openingHours',
-    'upiId',
-    'upiMerchantName',
-    'orderingAppUrl',
-  ];
-
-  for (const field of fields) {
-    if (req.body?.[field] !== undefined) {
-      settings[field] = String(req.body[field]).trim();
-    }
+  if (req.body?.tagline !== undefined) {
+    current.tagline = String(req.body.tagline).trim();
   }
-
-  if (req.body?.serviceRadiusKm !== undefined) {
-    const km = Number(req.body.serviceRadiusKm);
-    if (Number.isFinite(km) && km > 0) {
-      settings.serviceRadiusKm = km;
-    }
+  if (req.body?.address !== undefined) {
+    current.address = String(req.body.address).trim();
+  }
+  if (req.body?.phone !== undefined) {
+    current.phone = String(req.body.phone).trim();
+  }
+  if (req.body?.openingHours !== undefined) {
+    current.openingHours = String(req.body.openingHours).trim();
+  }
+  if (req.body?.serviceRadiusKm !== undefined && Number(req.body.serviceRadiusKm) > 0) {
+    current.serviceRadiusKm = Number(req.body.serviceRadiusKm);
+  }
+  if (req.body?.upiId !== undefined) {
+    current.upiId = String(req.body.upiId).trim();
+  }
+  if (req.body?.upiMerchantName !== undefined) {
+    current.upiMerchantName = String(req.body.upiMerchantName).trim();
+  }
+  if (req.body?.orderingAppUrl !== undefined) {
+    current.orderingAppUrl = String(req.body.orderingAppUrl).trim();
+  }
+  if (req.body?.waiterAppUrl !== undefined) {
+    current.waiterAppUrl = String(req.body.waiterAppUrl).trim();
   }
 
   if (req.body?.clearUpiQr === 'true' || req.body?.clearUpiQr === true) {
-    if (settings.upiQrPublicId) {
-      await deleteCloudinaryAsset(settings.upiQrPublicId);
+    if (current.upiQrPublicId) {
+      await deleteCloudinaryAsset(current.upiQrPublicId);
     }
-    settings.upiQrImageUrl = '';
-    settings.upiQrPublicId = '';
+    current.upiQrImageUrl = '';
+    current.upiQrPublicId = '';
   }
 
   if (req.file) {
-    const prevId = settings.upiQrPublicId;
-    const uploaded = await uploadImageBuffer(req.file.buffer, 'altaf-food-court/upi');
-    settings.upiQrImageUrl = uploaded.imageUrl;
-    settings.upiQrPublicId = uploaded.cloudinaryPublicId;
-    if (prevId && prevId !== uploaded.cloudinaryPublicId) {
+    const prevId = current.upiQrPublicId || '';
+    const uploaded = await uploadImageBuffer(
+      req.file.buffer,
+      'altaf-food-court/upi',
+      req.file.mimetype
+    );
+    current.upiQrImageUrl = uploaded.imageUrl;
+    current.upiQrPublicId = uploaded.cloudinaryPublicId || '';
+    if (prevId && current.upiQrPublicId && prevId !== current.upiQrPublicId) {
       await deleteCloudinaryAsset(prevId);
     }
   }
 
-  await settings.save();
-  emitRealtimeEvent('settings:updated', { settings: settings.toObject() });
+  const savedDto = await withMongoTransaction(async (session) => {
+    await current.save(session ? { session } : {});
+    await recordAuditLog(
+      {
+        actor: req.user,
+        action: 'SETTINGS_UPDATED',
+        entityType: 'SETTING',
+        entityId: 'restaurant',
+        summary: 'Updated restaurant profile & payment settings',
+      },
+      session
+    );
+    return formatSettings(current);
+  });
 
-  return sendSuccess(res, settings, 'Settings saved.');
+  emitRealtimeEvent('settings:updated', { settings: savedDto });
+  return sendSuccess(res, savedDto, 'Settings saved.');
 });

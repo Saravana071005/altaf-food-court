@@ -1,6 +1,34 @@
 import mongoose from 'mongoose';
 import { AVAILABILITY, AVAILABILITY_LIST } from '../constants/availability.js';
 
+const productOfferSchema = new mongoose.Schema(
+  {
+    isActive: {
+      type: Boolean,
+      default: false,
+    },
+    offerPrice: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+    label: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    startDate: {
+      type: Date,
+      default: null,
+    },
+    expiryDate: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
 const productSchema = new mongoose.Schema(
   {
     productId: {
@@ -23,30 +51,42 @@ const productSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Category',
       required: true,
+      index: true,
     },
     price: {
       type: Number,
       required: true,
-      min: 1,
+      min: 0,
+    },
+    stockQuantity: {
+      type: Number,
+      default: 100,
+      min: 0,
+    },
+    offer: {
+      type: productOfferSchema,
+      default: () => ({}),
     },
     imageUrl: {
       type: String,
-      required: true,
       trim: true,
+      default: '/assets/food/fried-rice.svg',
     },
     cloudinaryPublicId: {
       type: String,
-      default: '',
       trim: true,
+      default: '',
     },
     availability: {
       type: String,
       enum: AVAILABILITY_LIST,
       default: AVAILABILITY.AVAILABLE,
+      index: true,
     },
     isVisible: {
       type: Boolean,
       default: true,
+      index: true,
     },
     isVeg: {
       type: Boolean,
@@ -56,6 +96,8 @@ const productSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+productSchema.index({ isVisible: 1, availability: 1, categoryId: 1 });
+productSchema.index({ createdAt: -1 });
 productSchema.index({ productName: 'text', description: 'text' });
 
 export const Product = mongoose.models.Product || mongoose.model('Product', productSchema);

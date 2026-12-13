@@ -28,6 +28,7 @@ export function errorHandler(err, req, res, next) {
   return sendError(
     res,
     err.message || 'Unexpected backend error occurred.',
-    err.statusCode || 500
+    err.statusCode || 500,
+    err.details || (err.qrStatus ? { qrStatus: err.qrStatus } : null)
   );
 }

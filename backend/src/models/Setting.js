@@ -53,6 +53,10 @@ const settingSchema = new mongoose.Schema(
       type: String,
       default: 'http://localhost:5173',
     },
+    waiterAppUrl: {
+      type: String,
+      default: 'http://localhost:5176',
+    },
   },
   { timestamps: true }
 );

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 export function normalizeUserRole(role) {
   if (role === 'OWNER' || role === 'ADMIN') return 'ADMIN';
   if (role === 'CHEF') return 'CHEF';
+  if (role === 'WAITER') return 'WAITER';
   return role || 'STAFF';
 }
 
@@ -21,7 +22,7 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['ADMIN', 'CHEF', 'OWNER', 'STAFF'],
+      enum: ['ADMIN', 'CHEF', 'WAITER', 'OWNER', 'STAFF'],
       default: 'ADMIN',
     },
     passwordHash: {

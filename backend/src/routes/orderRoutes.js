@@ -7,6 +7,7 @@ import {
   listOrders,
   updateKitchenOrderStatus,
   updateOrderStatus,
+  validateDiningTableQr,
 } from '../controllers/orderController.js';
 import {
   requireAdminOnly,
@@ -18,6 +19,7 @@ import { requireDatabase } from '../middleware/dbReadyMiddleware.js';
 const router = Router();
 
 router.use(requireDatabase);
+router.get('/dining-qr/validate', validateDiningTableQr);
 router.post('/', createOrder);
 router.post('/:id/cancel', cancelOrderByCustomer);
 

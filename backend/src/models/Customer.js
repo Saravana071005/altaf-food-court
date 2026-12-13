@@ -6,7 +6,7 @@ const customerSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      maxlength: 80,
+      maxlength: 120,
     },
     alternateNames: {
       type: [String],
@@ -16,37 +16,73 @@ const customerSchema = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
       trim: true,
-      match: /^[6-9]\d{9}$/,
+      match: [/^[6-9]\d{9}$/, 'Mobile number must be a valid 10-digit Indian mobile number'],
     },
     firstOrderDate: {
       type: Date,
-      required: true,
       default: Date.now,
     },
     lastOrderDate: {
       type: Date,
-      required: true,
       default: Date.now,
     },
     totalOrders: {
       type: Number,
-      required: true,
       default: 0,
       min: 0,
     },
     totalAmountSpent: {
       type: Number,
-      required: true,
       default: 0,
       min: 0,
+    },
+    orderUpdatesConsent: {
+      type: Boolean,
+      default: true,
+    },
+    marketingConsent: {
+      type: Boolean,
+      default: false,
+    },
+    marketingConsentUpdatedAt: {
+      type: Date,
+      default: null,
+    },
+    privacyPolicyAcceptedAt: {
+      type: Date,
+      default: null,
+    },
+    privacyPolicyVersion: {
+      type: String,
+      trim: true,
+      default: '2026-01',
+    },
+    preferences: {
+      spiceLevel: {
+        type: String,
+        trim: true,
+        default: '',
+      },
+      dietaryNotes: {
+        type: String,
+        trim: true,
+        maxlength: 240,
+        default: '',
+      },
+      preferredOrderType: {
+        type: String,
+        trim: true,
+        default: '',
+      },
     },
   },
   { timestamps: true }
 );
 
 customerSchema.index({ name: 1 });
-customerSchema.index({ lastOrderDate: -1 });
+customerSchema.index({ lastOrderDate: -1, createdAt: -1 });
+customerSchema.index({ totalAmountSpent: -1 });
 
-export const Customer = mongoose.models.Customer || mongoose.model('Customer', customerSchema);
+export const Customer =
+  mongoose.models.Customer || mongoose.model('Customer', customerSchema);

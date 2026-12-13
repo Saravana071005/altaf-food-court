@@ -1,9 +1,11 @@
 export function formatCurrency(amount) {
-  const numeric = Number(amount || 0);
+  const numeric = Math.round((Number(amount || 0) + Number.EPSILON) * 100) / 100;
+  const hasFraction = Math.abs(numeric - Math.round(numeric)) > 1e-6;
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: hasFraction ? 2 : 0,
+    maximumFractionDigits: 2,
   }).format(numeric);
 }
 

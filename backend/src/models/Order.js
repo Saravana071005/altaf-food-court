@@ -21,9 +21,37 @@ const orderItemSnapshotSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    originalUnitPrice: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
     unitPrice: {
       type: Number,
       required: true,
+      min: 0,
+    },
+    hasOffer: {
+      type: Boolean,
+      default: false,
+    },
+    offerLabel: {
+      type: String,
+      default: '',
+    },
+    offerSavingsPerUnit: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    offerSavingsTotal: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    couponDiscountShare: {
+      type: Number,
+      default: 0,
       min: 0,
     },
     quantity: {
@@ -34,6 +62,11 @@ const orderItemSnapshotSchema = new mongoose.Schema(
     lineTotal: {
       type: Number,
       required: true,
+      min: 0,
+    },
+    finalLineTotal: {
+      type: Number,
+      default: null,
       min: 0,
     },
   },
@@ -87,10 +120,76 @@ const orderSchema = new mongoose.Schema(
         message: 'Order must contain at least one item.',
       },
     },
+    originalSubtotalAmount: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    productOfferDiscountAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    eligibleSubtotalAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     subtotalAmount: {
       type: Number,
       default: 0,
       min: 0,
+    },
+    couponDiscountAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    totalSavingsAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    appliedCoupon: {
+      couponId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Coupon',
+        default: null,
+      },
+      code: {
+        type: String,
+        default: '',
+      },
+      name: {
+        type: String,
+        default: '',
+      },
+      discountType: {
+        type: String,
+        enum: ['PERCENTAGE', 'FIXED', ''],
+        default: '',
+      },
+      discountValue: {
+        type: Number,
+        default: 0,
+      },
+      applicableScope: {
+        type: String,
+        enum: ['ALL', 'SELECTED', ''],
+        default: '',
+      },
+      eligibleSubtotal: {
+        type: Number,
+        default: 0,
+      },
+      discountAmount: {
+        type: Number,
+        default: 0,
+      },
+    },
+    couponUsageReleased: {
+      type: Boolean,
+      default: false,
     },
     taxAmount: {
       type: Number,
@@ -167,6 +266,41 @@ const orderSchema = new mongoose.Schema(
       enum: ['', 'CUSTOMER', 'ADMIN'],
       default: '',
     },
+    submittedByRole: {
+      type: String,
+      enum: ['', 'CUSTOMER', 'WAITER', 'ADMIN'],
+      default: '',
+    },
+    assignedWaiter: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    assignedWaiterId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    assignedWaiterName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    servedAt: {
+      type: Date,
+      default: null,
+    },
+    servedByWaiterId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    clientRequestId: {
+      type: String,
+      default: undefined,
+      trim: true,
+    },
   },
   { timestamps: true }
 );
@@ -175,5 +309,13 @@ orderSchema.index({ tableNumber: 1, createdAt: -1 });
 orderSchema.index({ orderStatus: 1, createdAt: -1 });
 orderSchema.index({ customer: 1, createdAt: -1 });
 orderSchema.index({ customerMobile: 1, createdAt: -1 });
+orderSchema.index({ 'appliedCoupon.couponId': 1, createdAt: -1 });
+orderSchema.index(
+  { clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { clientRequestId: { $type: 'string' } },
+  }
+);
 
 export const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);

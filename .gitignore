@@ -30,3 +30,10 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Desktop packaging staging & local runtime data
+apps/desktop/app/
+apps/desktop/bundle/
+backend/public/uploads/
+backups/*.json
+migration-tools/output/

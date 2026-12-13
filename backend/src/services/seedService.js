@@ -1,15 +1,21 @@
 import bcrypt from 'bcryptjs';
-import { User } from '../models/User.js';
-import { Category } from '../models/Category.js';
-import { Product } from '../models/Product.js';
-import { Table } from '../models/Table.js';
-import { Order } from '../models/Order.js';
-import { Setting } from '../models/Setting.js';
-import { env } from '../config/env.js';
 import { AVAILABILITY } from '../constants/availability.js';
 import { ORDER_STATUS } from '../constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../constants/payment.js';
 import { TABLE_CAPACITY, TABLE_COUNT, TABLE_OCCUPANCY } from '../constants/tables.js';
+import { env } from '../config/env.js';
+import { withMongoTransaction } from '../config/db.js';
+import { Category } from '../models/Category.js';
+import { Order } from '../models/Order.js';
+import { Product } from '../models/Product.js';
+import { Setting } from '../models/Setting.js';
+import { Table } from '../models/Table.js';
+import { User } from '../models/User.js';
+import {
+  ensureTableHasCustomerQr,
+  ensureTableHasWaiterQr,
+  migrateTableQrRecordsSafe,
+} from './tableQrService.js';
 
 const INITIAL_CATEGORIES = [
   'Rice',
@@ -61,9 +67,9 @@ const SEED_PRODUCTS = [
 ];
 
 export async function seedInitialDatabase() {
-  // 1. Initialize Admin & Chef accounts from backend env ONLY if absent in MongoDB (never resets existing passwords on restart)
+  // 1. Initialize Admin & Chef accounts from backend env ONLY if absent in MongoDB (never overwrite existing passwords)
   if (env.adminUsername && env.adminPassword) {
-    const existingAdmin = await User.findOne({ adminId: env.adminUsername });
+    const existingAdmin = await User.findOne({ adminId: env.adminUsername }).select('_id').lean();
     if (!existingAdmin) {
       const passwordHash = await bcrypt.hash(env.adminPassword, 10);
       await User.create({
@@ -78,14 +84,29 @@ export async function seedInitialDatabase() {
   }
 
   if (env.chefUsername && env.chefPassword) {
-    const existingChef = await User.findOne({ adminId: env.chefUsername });
+    const existingChef = await User.findOne({ adminId: env.chefUsername }).select('_id').lean();
     if (!existingChef) {
-      const chefHash = await bcrypt.hash(env.chefPassword, 10);
+      const passwordHash = await bcrypt.hash(env.chefPassword, 10);
       await User.create({
         adminId: env.chefUsername,
         name: 'Altaf Kitchen Chef',
         role: 'CHEF',
-        passwordHash: chefHash,
+        passwordHash,
+        isActive: true,
+        createdBy: 'ENV_INIT',
+      });
+    }
+  }
+
+  if (env.waiterUsername && env.waiterPassword) {
+    const existingWaiter = await User.findOne({ adminId: env.waiterUsername }).select('_id').lean();
+    if (!existingWaiter) {
+      const passwordHash = await bcrypt.hash(env.waiterPassword, 10);
+      await User.create({
+        adminId: env.waiterUsername,
+        name: 'Floor Waiter',
+        role: 'WAITER',
+        passwordHash,
         isActive: true,
         createdBy: 'ENV_INIT',
       });
@@ -93,117 +114,171 @@ export async function seedInitialDatabase() {
   }
 
   // 2. Default Restaurant Settings
-  let settings = await Setting.findOne({ key: 'restaurant' });
-  if (!settings) {
-    settings = await Setting.create({ key: 'restaurant' });
-  }
+  await Setting.findOneAndUpdate(
+    { key: 'restaurant' },
+    { $setOnInsert: { key: 'restaurant' } },
+    { upsert: true }
+  );
 
-  // 3. Tables 01 - 06
+  // 3. Tables 01 - 06 + Waiter & Customer QR tokens (created only if absent, never overwriting existing statuses)
   for (let num = 1; num <= TABLE_COUNT; num += 1) {
-    const exists = await Table.exists({ tableNumber: num });
-    if (!exists) {
-      await Table.create({
-        tableNumber: num,
-        capacity: TABLE_CAPACITY,
-        occupancyStatus: TABLE_OCCUPANCY.AVAILABLE,
-        qrPath: `/order?table=${num}`,
-      });
-    }
+    const tblDoc = await Table.findOneAndUpdate(
+      { tableNumber: num },
+      {
+        $setOnInsert: {
+          tableNumber: num,
+          capacity: TABLE_CAPACITY,
+          occupancyStatus: TABLE_OCCUPANCY.AVAILABLE,
+          qrPath: `/order?table=${num}`,
+        },
+      },
+      { upsert: true, new: true }
+    );
+    await ensureTableHasWaiterQr(tblDoc, 'ENV_INIT');
+    await ensureTableHasCustomerQr(tblDoc, 'ENV_INIT');
   }
 
-  // 4. Categories & Products (only if empty so admin changes persist)
-  const categoryCount = await Category.countDocuments();
-  let categoryMap = new Map();
+  await migrateTableQrRecordsSafe();
 
-  if (categoryCount === 0) {
+  // 4. Categories & Products (only if empty so Admin changes persist)
+  const catCount = await Category.countDocuments();
+  const categoryMap = new Map();
+
+  if (catCount === 0) {
     for (let i = 0; i < INITIAL_CATEGORIES.length; i += 1) {
       const name = INITIAL_CATEGORIES[i];
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      const created = await Category.create({ name, slug, sortOrder: i + 1 });
-      categoryMap.set(name, created);
+      const createdCat = await Category.create({
+        name,
+        slug,
+        sortOrder: i + 1,
+        isActive: true,
+      });
+      categoryMap.set(name, createdCat._id);
     }
   } else {
-    const allCats = await Category.find();
-    allCats.forEach((c) => categoryMap.set(c.name, c));
+    const allCats = await Category.find().select('_id name').lean();
+    allCats.forEach((c) => categoryMap.set(c.name, c._id));
   }
 
-  const productCount = await Product.countDocuments();
-  if (productCount === 0) {
-    const createdProducts = [];
-    for (const item of SEED_PRODUCTS) {
-      const cat = categoryMap.get(item.category);
-      if (!cat) continue;
-      const doc = await Product.create({
-        productId: item.productId,
-        productName: item.productName,
-        description: item.description,
-        categoryId: cat._id,
-        price: item.price,
-        imageUrl: item.imageUrl,
-        cloudinaryPublicId: '',
-        availability: item.availability,
-        isVisible: true,
-        isVeg: item.isVeg,
-      });
-      createdProducts.push(doc);
-    }
+  const prodCount = await Product.countDocuments();
+  if (prodCount === 0) {
+    await withMongoTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const createdByCode = new Map();
 
-    // 5. Initial Sample Orders if none exist yet
-    const orderCount = await Order.countDocuments();
-    if (orderCount === 0 && createdProducts.length >= 26) {
-      const byId = new Map(createdProducts.map((p) => [p.productId, p]));
-      const snap = (pid, qty) => {
-        const p = byId.get(pid);
-        return {
-          product: p._id,
-          productId: p.productId,
-          productName: p.productName,
-          categoryName: SEED_PRODUCTS.find((s) => s.productId === pid)?.category || '',
-          unitPrice: p.price,
-          quantity: qty,
-          lineTotal: p.price * qty,
-        };
-      };
-
-      const sampleOrders = [
-        {
-          orderCode: '#5612',
-          tableNumber: 3,
-          items: [snap('AFC-104', 1), snap('AFC-110', 2)],
-          paymentMethod: PAYMENT_METHODS.CASH,
-          paymentStatus: PAYMENT_STATUS.PENDING,
-          orderStatus: ORDER_STATUS.PENDING,
-          customerNote: 'Medium spice level',
-        },
-        {
-          orderCode: '#5609',
-          tableNumber: 1,
-          items: [snap('AFC-101', 2), snap('AFC-116', 1), snap('AFC-125', 2)],
-          paymentMethod: PAYMENT_METHODS.UPI,
-          paymentStatus: PAYMENT_STATUS.PENDING,
-          orderStatus: ORDER_STATUS.PENDING,
-          customerNote: '',
-        },
-        {
-          orderCode: '#5607',
-          tableNumber: 2,
-          items: [snap('AFC-113', 1), snap('AFC-119', 1)],
-          paymentMethod: PAYMENT_METHODS.CASH,
-          paymentStatus: PAYMENT_STATUS.PAID,
-          orderStatus: ORDER_STATUS.ACCEPTED,
-          customerNote: 'Extra mint chutney',
-          paidAt: new Date(),
-        },
-      ];
-
-      for (const ord of sampleOrders) {
-        const totalAmount = ord.items.reduce((s, i) => s + i.lineTotal, 0);
-        await Order.create({ ...ord, totalAmount });
-        await Table.updateOne(
-          { tableNumber: ord.tableNumber },
-          { $set: { occupancyStatus: TABLE_OCCUPANCY.HAS_ACTIVE_ORDER } }
+      for (const item of SEED_PRODUCTS) {
+        const catId = categoryMap.get(item.category);
+        if (!catId) continue;
+        const [prodDoc] = await Product.create(
+          [
+            {
+              productId: item.productId,
+              productName: item.productName,
+              description: item.description,
+              categoryId: catId,
+              price: item.price,
+              stockQuantity: 100,
+              imageUrl: item.imageUrl,
+              cloudinaryPublicId: '',
+              availability: item.availability,
+              isVisible: true,
+              isVeg: Boolean(item.isVeg),
+            },
+          ],
+          opts
         );
+        createdByCode.set(item.productId, { ...item, _id: prodDoc._id });
       }
-    }
+
+      const ordCount = await Order.countDocuments().session(session);
+      if (ordCount === 0 && createdByCode.size >= 26) {
+        const snap = (pid, qty) => {
+          const p = createdByCode.get(pid);
+          return {
+            product: p._id,
+            productId: p.productId,
+            productName: p.productName,
+            categoryName: p.category,
+            originalUnitPrice: p.price,
+            unitPrice: p.price,
+            hasOffer: false,
+            offerLabel: '',
+            offerSavingsPerUnit: 0,
+            offerSavingsTotal: 0,
+            couponDiscountShare: 0,
+            quantity: qty,
+            lineTotal: p.price * qty,
+            finalLineTotal: p.price * qty,
+          };
+        };
+
+        const now = new Date();
+        const sampleOrders = [
+          {
+            orderCode: '#5612',
+            orderType: 'DINING',
+            tableNumber: 3,
+            items: [snap('AFC-104', 1), snap('AFC-110', 2)],
+            paymentMethod: PAYMENT_METHODS.CASH,
+            paymentStatus: PAYMENT_STATUS.PENDING,
+            orderStatus: ORDER_STATUS.PENDING,
+            customerNote: 'Medium spice level',
+            paidAt: null,
+          },
+          {
+            orderCode: '#5609',
+            orderType: 'DINING',
+            tableNumber: 1,
+            items: [snap('AFC-101', 2), snap('AFC-116', 1), snap('AFC-125', 2)],
+            paymentMethod: PAYMENT_METHODS.UPI,
+            paymentStatus: PAYMENT_STATUS.PENDING,
+            orderStatus: ORDER_STATUS.PENDING,
+            customerNote: '',
+            paidAt: null,
+          },
+          {
+            orderCode: '#5607',
+            orderType: 'DINING',
+            tableNumber: 2,
+            items: [snap('AFC-113', 1), snap('AFC-119', 1)],
+            paymentMethod: PAYMENT_METHODS.CASH,
+            paymentStatus: PAYMENT_STATUS.PAID,
+            orderStatus: ORDER_STATUS.ACCEPTED,
+            customerNote: 'Extra mint chutney',
+            acceptedAt: now,
+            paidAt: now,
+          },
+        ];
+
+        for (const ord of sampleOrders) {
+          const totalAmount = ord.items.reduce((s, i) => s + i.lineTotal, 0);
+          await Order.create(
+            [
+              {
+                ...ord,
+                originalSubtotalAmount: totalAmount,
+                productOfferDiscountAmount: 0,
+                eligibleSubtotalAmount: 0,
+                subtotalAmount: totalAmount,
+                couponDiscountAmount: 0,
+                totalSavingsAmount: 0,
+                taxAmount: 0,
+                totalAmount,
+              },
+            ],
+            opts
+          );
+
+          if (ord.orderStatus === ORDER_STATUS.ACCEPTED || ord.orderStatus === ORDER_STATUS.PENDING) {
+            await Table.updateOne(
+              { tableNumber: ord.tableNumber },
+              { $set: { occupancyStatus: TABLE_OCCUPANCY.HAS_ACTIVE_ORDER } },
+              opts
+            );
+          }
+        }
+      }
+    });
   }
 }

@@ -1,27 +1,62 @@
 import http from 'node:http';
+import { pathToFileURL } from 'node:url';
 import app from './app.js';
-import { ensureDatabaseReady } from './config/db.js';
+import { closeDatabase, ensureDatabaseReady } from './config/db.js';
 import { env } from './config/env.js';
 import { seedInitialDatabase } from './services/seedService.js';
+import { initOrderChangeStream, stopOrderChangeStream } from './services/orderWatcherService.js';
 import { initSocketServer } from './services/socketService.js';
 
-if (!process.env.VERCEL) {
+export async function startBackendServer({ port = env.port, host = env.host } = {}) {
   const server = http.createServer(app);
   initSocketServer(server);
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, resolve);
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  console.log(`[Server] ALTAF FOOD COURT API running on http://${host}:${actualPort}`);
 
   ensureDatabaseReady(seedInitialDatabase)
     .then((connected) => {
       if (connected) {
-        console.log('[Seed] Initial database verification complete.');
+        initOrderChangeStream();
+        console.log('[Seed] MongoDB Atlas connection & seed verification complete.');
       }
     })
     .catch((err) => {
-      console.error('[Bootstrap] Startup database warning:', err.message);
+      console.error('[Bootstrap] MongoDB Atlas startup warning:', err.message);
     });
 
-  server.listen(env.port, () => {
-    console.log(`[Server] ALTAF FOOD COURT API running on http://localhost:${env.port}`);
+  async function shutdown() {
+    await stopOrderChangeStream();
+    await new Promise((resolve) => server.close(() => resolve()));
+    await closeDatabase();
+  }
+
+  return { server, port: actualPort, host, shutdown };
+}
+
+const isDirectEntry =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isDirectEntry && !process.env.VERCEL) {
+  let instance = null;
+  startBackendServer().then((inst) => {
+    instance = inst;
   });
+
+  const handleSignal = async () => {
+    if (instance) {
+      await instance.shutdown();
+    }
+    process.exit(0);
+  };
+  process.once('SIGINT', handleSignal);
+  process.once('SIGTERM', handleSignal);
 }
 
 export default app;

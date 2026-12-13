@@ -1,20 +1,93 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { normalizeUserRole, User } from '../models/User.js';
+import { User } from '../models/User.js';
+import { normalizeUserRole } from '../utils/userRoles.js';
 
 let ioInstance = null;
+const recentLocalOrderEmits = new Map();
+
+function pruneExpiredLocalEmits(now = Date.now()) {
+  for (const [key, expiresAt] of recentLocalOrderEmits.entries()) {
+    if (expiresAt <= now) {
+      recentLocalOrderEmits.delete(key);
+    }
+  }
+}
+
+export function markLocalOrderEmit(orderId, kind = 'updated', ttlMs = 5000) {
+  const id = String(orderId || '').trim();
+  if (!id) return;
+  const now = Date.now();
+  pruneExpiredLocalEmits(now);
+  recentLocalOrderEmits.set(`${id}:${kind}`, now + ttlMs);
+}
+
+export function wasRecentlyEmittedLocally(orderId, kind = 'updated') {
+  const id = String(orderId || '').trim();
+  if (!id) return false;
+  const now = Date.now();
+  pruneExpiredLocalEmits(now);
+  const key = `${id}:${kind}`;
+  const expiresAt = recentLocalOrderEmits.get(key);
+  if (!expiresAt) return false;
+  return expiresAt > now;
+}
+
+export function normalizeOrderRoomKeys(orderOrIdentifiers) {
+  const keys = [];
+  if (!orderOrIdentifiers) return keys;
+
+  if (typeof orderOrIdentifiers === 'string') {
+    const clean = orderOrIdentifiers.trim();
+    if (clean) keys.push(`order:${clean.toUpperCase()}`);
+    return keys;
+  }
+
+  const rawId = orderOrIdentifiers._id || orderOrIdentifiers.orderId;
+  if (rawId) {
+    const cleanId = String(rawId).trim();
+    if (cleanId) keys.push(`order:id:${cleanId}`);
+  }
+
+  const rawCode = orderOrIdentifiers.orderCode;
+  if (rawCode) {
+    const upper = String(rawCode).trim().toUpperCase();
+    if (upper) {
+      const withHash = upper.startsWith('#') ? upper : `#${upper}`;
+      keys.push(`order:code:${withHash}`);
+    }
+  }
+
+  return Array.from(new Set(keys));
+}
 
 export function initSocketServer(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: env.allowedOrigins,
+      origin: (origin, callback) => {
+        if (!origin) return callback(null, true);
+        const normalized = origin.trim().replace(/\/+$/, '');
+        if (env.allowedOrigins.includes(normalized)) return callback(null, true);
+        if (
+          (env.desktopMode || env.host === '127.0.0.1' || env.host === 'localhost') &&
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
+        ) {
+          return callback(null, true);
+        }
+        return callback(new Error(`Socket origin ${origin} not permitted by CORS.`));
+      },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
       credentials: true,
     },
   });
 
-  ioInstance.on('connection', async (socket) => {
+  // Authenticate JWT during handshake BEFORE joining privileged role rooms
+  ioInstance.use(async (socket, next) => {
+    socket.data.role = 'PUBLIC';
+    socket.data.userId = null;
+
     const rawToken =
       socket.handshake?.auth?.token ||
       (socket.handshake?.headers?.authorization || '').replace(/^Bearer\s+/i, '');
@@ -22,20 +95,54 @@ export function initSocketServer(httpServer) {
     if (rawToken) {
       try {
         const decoded = jwt.verify(String(rawToken).trim(), env.jwtSecret);
-        const user = await User.findById(decoded.sub).select('role isActive').lean();
-        if (user && user.isActive !== false) {
-          const normalizedRole = normalizeUserRole(user.role);
-          if (normalizedRole === 'ADMIN') {
-            socket.join('role:ADMIN');
-            socket.join('role:CHEF');
-          } else if (normalizedRole === 'CHEF') {
-            socket.join('role:CHEF');
+        const userId = String(decoded?.sub || '').trim();
+        if (mongoose.Types.ObjectId.isValid(userId)) {
+          const user = await User.findById(userId).select('role isActive').lean();
+          if (user && user.isActive !== false) {
+            socket.data.userId = userId;
+            socket.data.role = normalizeUserRole(user.role);
           }
         }
       } catch {
-        // Keep socket connected only to public events if token invalid
+        // Keep socket connected with PUBLIC role when token is invalid or expired
       }
     }
+
+    return next();
+  });
+
+  ioInstance.on('connection', (socket) => {
+    const normalizedRole = socket.data.role;
+    if (normalizedRole === 'ADMIN') {
+      socket.join('role:ADMIN');
+      socket.join('role:CHEF');
+      socket.join('role:WAITER');
+    } else if (normalizedRole === 'CHEF') {
+      socket.join('role:CHEF');
+    } else if (normalizedRole === 'WAITER') {
+      socket.join('role:WAITER');
+      if (socket.data.userId) {
+        socket.join(`waiter:${socket.data.userId}`);
+      }
+    }
+
+    const handleSubscribeOrder = (payload = {}) => {
+      const rooms = normalizeOrderRoomKeys(payload);
+      for (const room of rooms) {
+        socket.join(room);
+      }
+    };
+
+    const handleUnsubscribeOrder = (payload = {}) => {
+      const rooms = normalizeOrderRoomKeys(payload);
+      for (const room of rooms) {
+        socket.leave(room);
+      }
+    };
+
+    socket.on('order:subscribe', handleSubscribeOrder);
+    socket.on('join:order', handleSubscribeOrder);
+    socket.on('order:unsubscribe', handleUnsubscribeOrder);
 
     socket.on('disconnect', () => {});
   });
@@ -58,10 +165,32 @@ export function emitRoleEvent(roles, eventName, payload = {}) {
     ...payload,
     emittedAt: new Date().toISOString(),
   };
-
-  let emitter = ioInstance;
   for (const role of targetRoles) {
-    emitter = emitter.to(`role:${normalizeUserRole(role)}`);
+    ioInstance.to(`role:${normalizeUserRole(role)}`).emit(eventName, enriched);
   }
-  emitter.emit(eventName, enriched);
+}
+
+export function emitOrderRoomEvent(orderOrIdentifiers, eventName, payload = {}) {
+  if (!ioInstance) return;
+  const rooms = normalizeOrderRoomKeys(orderOrIdentifiers);
+  if (rooms.length === 0) return;
+
+  const enriched = {
+    ...payload,
+    emittedAt: new Date().toISOString(),
+  };
+
+  let target = ioInstance;
+  for (const room of rooms) {
+    target = target.to(room);
+  }
+  target.emit(eventName, enriched);
+}
+
+export function emitWaiterEvent(waiterUserId, eventName, payload = {}) {
+  if (!ioInstance || !waiterUserId) return;
+  ioInstance.to(`waiter:${String(waiterUserId)}`).emit(eventName, {
+    ...payload,
+    emittedAt: new Date().toISOString(),
+  });
 }

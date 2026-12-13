@@ -1,23 +1,36 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { normalizeUserRole, User } from '../models/User.js';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
+import { withMongoTransaction } from '../config/db.js';
+import { User } from '../models/User.js';
+import { TableAssignment } from '../models/TableAssignment.js';
+import { recordAuditLog } from '../services/auditService.js';
+import { emitRoleEvent } from '../services/socketService.js';
 import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
+import { normalizeUserRole } from '../utils/userRoles.js';
 
-function sanitizeUser(user) {
+function formatUserResponse(user) {
+  if (!user) return null;
   return {
-    id: user._id.toString(),
+    id: String(user._id),
+    _id: String(user._id),
     adminId: user.adminId,
     name: user.name,
     role: normalizeUserRole(user.role),
-    isActive: user.isActive !== false,
+    isActive: Boolean(user.isActive),
+    createdBy: user.createdBy || '',
     createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
   };
 }
 
 export const getSetupStatus = asyncHandler(async (req, res) => {
-  const adminCount = await User.countDocuments({ role: { $in: ['ADMIN', 'OWNER'] } });
-  const chefCount = await User.countDocuments({ role: 'CHEF' });
+  const [adminCount, chefCount] = await Promise.all([
+    User.countDocuments({ role: { $in: ['ADMIN', 'OWNER'] } }),
+    User.countDocuments({ role: 'CHEF' }),
+  ]);
+
   return sendSuccess(res, {
     needsSetup: adminCount === 0,
     hasAdmin: adminCount > 0,
@@ -26,11 +39,6 @@ export const getSetupStatus = asyncHandler(async (req, res) => {
 });
 
 export const initializeOwnerSetup = asyncHandler(async (req, res) => {
-  const existingAdmins = await User.countDocuments({ role: { $in: ['ADMIN', 'OWNER'] } });
-  if (existingAdmins > 0) {
-    return sendError(res, 'Initial setup has already been completed.', 409);
-  }
-
   const { adminId, adminName, adminPassword, chefId, chefName, chefPassword } = req.body || {};
   const cleanAdminId = String(adminId || '').trim();
   const cleanAdminPass = String(adminPassword || '');
@@ -57,30 +65,67 @@ export const initializeOwnerSetup = asyncHandler(async (req, res) => {
   }
 
   const adminHash = await bcrypt.hash(cleanAdminPass, 10);
-  const createdAdmin = await User.create({
-    adminId: cleanAdminId,
-    name: String(adminName || 'Altaf Owner Admin').trim(),
-    role: 'ADMIN',
-    passwordHash: adminHash,
-    isActive: true,
-    createdBy: 'INITIAL_SETUP',
+  const chefHash = cleanChefId && cleanChefPass ? await bcrypt.hash(cleanChefPass, 10) : '';
+
+  const { adminDoc, chefDoc } = await withMongoTransaction(async (session) => {
+    const opts = session ? { session } : {};
+    const existingAdminCount = await User.countDocuments({
+      role: { $in: ['ADMIN', 'OWNER'] },
+    }).session(session);
+    if (existingAdminCount > 0) {
+      throw Object.assign(new Error('Initial setup has already been completed.'), {
+        statusCode: 409,
+      });
+    }
+
+    const [createdAdmin] = await User.create(
+      [
+        {
+          adminId: cleanAdminId,
+          name: String(adminName || 'Altaf Owner Admin').trim(),
+          role: 'ADMIN',
+          passwordHash: adminHash,
+          isActive: true,
+          createdBy: 'INITIAL_SETUP',
+        },
+      ],
+      opts
+    );
+
+    let createdChef = null;
+    if (cleanChefId && chefHash) {
+      const [cDoc] = await User.create(
+        [
+          {
+            adminId: cleanChefId,
+            name: String(chefName || 'Kitchen Chef').trim(),
+            role: 'CHEF',
+            passwordHash: chefHash,
+            isActive: true,
+            createdBy: cleanAdminId,
+          },
+        ],
+        opts
+      );
+      createdChef = cDoc;
+    }
+
+    await recordAuditLog(
+      {
+        actor: { id: String(createdAdmin._id), adminId: cleanAdminId, role: 'ADMIN' },
+        action: 'INITIAL_SETUP',
+        entityType: 'USER',
+        entityId: String(createdAdmin._id),
+        summary: `Initialized Owner Admin "${cleanAdminId}"`,
+      },
+      session
+    );
+
+    return { adminDoc: createdAdmin, chefDoc: createdChef };
   });
 
-  let createdChef = null;
-  if (cleanChefId && cleanChefPass) {
-    const chefHash = await bcrypt.hash(cleanChefPass, 10);
-    createdChef = await User.create({
-      adminId: cleanChefId,
-      name: String(chefName || 'Kitchen Chef').trim(),
-      role: 'CHEF',
-      passwordHash: chefHash,
-      isActive: true,
-      createdBy: cleanAdminId,
-    });
-  }
-
   const token = jwt.sign(
-    { sub: createdAdmin._id.toString(), adminId: createdAdmin.adminId, role: 'ADMIN' },
+    { sub: String(adminDoc._id), adminId: adminDoc.adminId, role: 'ADMIN' },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn }
   );
@@ -89,8 +134,8 @@ export const initializeOwnerSetup = asyncHandler(async (req, res) => {
     res,
     {
       token,
-      user: sanitizeUser(createdAdmin),
-      chefCreated: createdChef ? sanitizeUser(createdChef) : null,
+      user: formatUserResponse(adminDoc),
+      chefCreated: chefDoc ? formatUserResponse(chefDoc) : null,
     },
     'Initial Admin and Chef access configured securely.',
     201
@@ -104,7 +149,7 @@ export const login = asyncHandler(async (req, res) => {
     return sendError(res, 'User ID and password are required.', 400);
   }
 
-  const user = await User.findOne({ adminId: loginId });
+  const user = await User.findOne({ adminId: loginId }).lean();
   if (!user) {
     return sendError(res, 'Invalid ID or password.', 401);
   }
@@ -131,16 +176,24 @@ export const login = asyncHandler(async (req, res) => {
   }
 
   const token = jwt.sign(
-    { sub: user._id.toString(), adminId: user.adminId, role: normalizedRole },
+    { sub: String(user._id), adminId: user.adminId, role: normalizedRole },
     env.jwtSecret,
     { expiresIn: env.jwtExpiresIn }
   );
+
+  await recordAuditLog({
+    actor: { id: String(user._id), adminId: user.adminId, role: normalizedRole },
+    action: 'LOGIN',
+    entityType: 'USER',
+    entityId: String(user._id),
+    summary: `${normalizedRole} signed in`,
+  });
 
   return sendSuccess(
     res,
     {
       token,
-      user: sanitizeUser(user),
+      user: formatUserResponse(user),
     },
     'Signed in successfully.'
   );
@@ -173,6 +226,14 @@ export const changeOwnPassword = asyncHandler(async (req, res) => {
   user.passwordHash = await bcrypt.hash(String(newPassword), 10);
   await user.save();
 
+  await recordAuditLog({
+    actor: req.user,
+    action: 'PASSWORD_CHANGED',
+    entityType: 'USER',
+    entityId: String(user._id),
+    summary: 'User updated account password',
+  });
+
   return sendSuccess(res, { updated: true }, 'Password updated successfully.');
 });
 
@@ -181,19 +242,7 @@ export const listChefAccounts = asyncHandler(async (req, res) => {
     .select('-passwordHash')
     .sort({ createdAt: -1 })
     .lean();
-
-  return sendSuccess(
-    res,
-    chefs.map((c) => ({
-      id: c._id.toString(),
-      adminId: c.adminId,
-      name: c.name,
-      role: 'CHEF',
-      isActive: c.isActive !== false,
-      createdBy: c.createdBy || '',
-      createdAt: c.createdAt,
-    }))
-  );
+  return sendSuccess(res, chefs.map(formatUserResponse));
 });
 
 export const createChefAccount = asyncHandler(async (req, res) => {
@@ -209,8 +258,8 @@ export const createChefAccount = asyncHandler(async (req, res) => {
     return sendError(res, 'Chef password must be at least 6 characters.', 400);
   }
 
-  const exists = await User.exists({ adminId: cleanId });
-  if (exists) {
+  const existing = await User.findOne({ adminId: cleanId }).select('_id').lean();
+  if (existing) {
     return sendError(res, `User ID "${cleanId}" is already in use.`, 409);
   }
 
@@ -224,12 +273,30 @@ export const createChefAccount = asyncHandler(async (req, res) => {
     createdBy: req.user.adminId,
   });
 
-  return sendSuccess(res, sanitizeUser(created), `Chef account ${cleanId} created.`, 201);
+  await recordAuditLog({
+    actor: req.user,
+    action: 'CHEF_CREATED',
+    entityType: 'USER',
+    entityId: String(created._id),
+    summary: `Created Chef account "${cleanId}"`,
+  });
+
+  return sendSuccess(
+    res,
+    formatUserResponse(created),
+    `Chef account ${cleanId} created.`,
+    201
+  );
 });
 
 export const updateChefAccount = asyncHandler(async (req, res) => {
-  const target = await User.findById(req.params.id);
-  if (!target || normalizeUserRole(target.role) !== 'CHEF') {
+  const targetId = String(req.params.id || '').trim();
+  if (!mongoose.Types.ObjectId.isValid(targetId)) {
+    return sendError(res, 'Chef account not found.', 404);
+  }
+
+  const target = await User.findOne({ _id: targetId, role: 'CHEF' });
+  if (!target) {
     return sendError(res, 'Chef account not found.', 404);
   }
 
@@ -248,15 +315,200 @@ export const updateChefAccount = asyncHandler(async (req, res) => {
   }
 
   await target.save();
-  return sendSuccess(res, sanitizeUser(target), `Chef account ${target.adminId} updated.`);
+
+  await recordAuditLog({
+    actor: req.user,
+    action: 'CHEF_UPDATED',
+    entityType: 'USER',
+    entityId: String(target._id),
+    summary: `Updated Chef account "${target.adminId}"`,
+  });
+
+  return sendSuccess(
+    res,
+    formatUserResponse(target),
+    `Chef account ${target.adminId} updated.`
+  );
 });
 
 export const deleteChefAccount = asyncHandler(async (req, res) => {
-  const target = await User.findById(req.params.id);
-  if (!target || normalizeUserRole(target.role) !== 'CHEF') {
+  const targetId = String(req.params.id || '').trim();
+  if (!mongoose.Types.ObjectId.isValid(targetId)) {
     return sendError(res, 'Chef account not found.', 404);
   }
 
-  await target.deleteOne();
-  return sendSuccess(res, { deletedId: req.params.id }, `Chef account ${target.adminId} deleted.`);
+  const target = await User.findOneAndDelete({ _id: targetId, role: 'CHEF' });
+  if (!target) {
+    return sendError(res, 'Chef account not found.', 404);
+  }
+
+  await recordAuditLog({
+    actor: req.user,
+    action: 'CHEF_DELETED',
+    entityType: 'USER',
+    entityId: String(target._id),
+    summary: `Deleted Chef account "${target.adminId}"`,
+  });
+
+  return sendSuccess(
+    res,
+    { deletedId: String(target._id) },
+    `Chef account ${target.adminId} deleted.`
+  );
+});
+
+export const listWaiterAccounts = asyncHandler(async (req, res) => {
+  const waiters = await User.find({ role: 'WAITER' })
+    .select('-passwordHash')
+    .sort({ createdAt: -1 })
+    .lean();
+  const activeAssignments = await TableAssignment.find({ status: 'ACTIVE' })
+    .select('waiter tableNumber scannedAt')
+    .lean();
+
+  const tablesByWaiter = new Map();
+  for (const assign of activeAssignments) {
+    const key = String(assign.waiter);
+    const list = tablesByWaiter.get(key) || [];
+    list.push({ tableNumber: assign.tableNumber, scannedAt: assign.scannedAt });
+    tablesByWaiter.set(key, list);
+  }
+
+  return sendSuccess(
+    res,
+    waiters.map((w) => ({
+      ...formatUserResponse(w),
+      assignedTables: tablesByWaiter.get(String(w._id)) || [],
+    }))
+  );
+});
+
+export const createWaiterAccount = asyncHandler(async (req, res) => {
+  const { adminId, waiterId, name, password } = req.body || {};
+  const cleanId = String(waiterId || adminId || '').trim();
+  const cleanName = String(name || 'Floor Waiter').trim();
+  const rawPass = String(password || '');
+
+  if (cleanId.length < 3) {
+    return sendError(res, 'Waiter ID must be at least 3 characters.', 400);
+  }
+  if (rawPass.length < 6) {
+    return sendError(res, 'Waiter password must be at least 6 characters.', 400);
+  }
+
+  const existing = await User.findOne({ adminId: cleanId }).select('_id').lean();
+  if (existing) {
+    return sendError(res, `User ID "${cleanId}" is already in use.`, 409);
+  }
+
+  const passwordHash = await bcrypt.hash(rawPass, 10);
+  const created = await User.create({
+    adminId: cleanId,
+    name: cleanName,
+    role: 'WAITER',
+    passwordHash,
+    isActive: true,
+    createdBy: req.user.adminId,
+  });
+
+  await recordAuditLog({
+    actor: req.user,
+    action: 'WAITER_CREATED',
+    entityType: 'USER',
+    entityId: String(created._id),
+    summary: `Created Waiter account "${cleanId}" (${cleanName})`,
+  });
+
+  emitRoleEvent(['ADMIN'], 'staff:updated', { role: 'WAITER' });
+
+  return sendSuccess(
+    res,
+    formatUserResponse(created),
+    `Waiter account ${cleanId} created.`,
+    201
+  );
+});
+
+export const updateWaiterAccount = asyncHandler(async (req, res) => {
+  const targetId = String(req.params.id || '').trim();
+  if (!mongoose.Types.ObjectId.isValid(targetId)) {
+    return sendError(res, 'Waiter account not found.', 404);
+  }
+
+  const target = await User.findOne({ _id: targetId, role: 'WAITER' });
+  if (!target) {
+    return sendError(res, 'Waiter account not found.', 404);
+  }
+
+  const { name, password, isActive } = req.body || {};
+  if (name !== undefined && String(name).trim()) {
+    target.name = String(name).trim();
+  }
+  if (isActive !== undefined) {
+    target.isActive = Boolean(isActive);
+  }
+  if (password !== undefined && String(password) !== '') {
+    if (String(password).length < 6) {
+      return sendError(res, 'New Waiter password must be at least 6 characters.', 400);
+    }
+    target.passwordHash = await bcrypt.hash(String(password), 10);
+  }
+
+  await target.save();
+
+  await recordAuditLog({
+    actor: req.user,
+    action: 'WAITER_UPDATED',
+    entityType: 'USER',
+    entityId: String(target._id),
+    summary: `Updated Waiter account "${target.adminId}" (active=${target.isActive})`,
+  });
+
+  emitRoleEvent(['ADMIN'], 'staff:updated', { role: 'WAITER' });
+
+  return sendSuccess(
+    res,
+    formatUserResponse(target),
+    `Waiter account ${target.adminId} updated.`
+  );
+});
+
+export const deleteWaiterAccount = asyncHandler(async (req, res) => {
+  const targetId = String(req.params.id || '').trim();
+  if (!mongoose.Types.ObjectId.isValid(targetId)) {
+    return sendError(res, 'Waiter account not found.', 404);
+  }
+
+  const activeAssignCount = await TableAssignment.countDocuments({
+    waiter: targetId,
+    status: 'ACTIVE',
+  });
+  if (activeAssignCount > 0) {
+    return sendError(
+      res,
+      'Cannot delete a waiter currently assigned to an active table. Release or reassign the table first.',
+      409
+    );
+  }
+
+  const target = await User.findOneAndDelete({ _id: targetId, role: 'WAITER' });
+  if (!target) {
+    return sendError(res, 'Waiter account not found.', 404);
+  }
+
+  await recordAuditLog({
+    actor: req.user,
+    action: 'WAITER_DELETED',
+    entityType: 'USER',
+    entityId: String(target._id),
+    summary: `Deleted Waiter account "${target.adminId}"`,
+  });
+
+  emitRoleEvent(['ADMIN'], 'staff:updated', { role: 'WAITER' });
+
+  return sendSuccess(
+    res,
+    { deletedId: String(target._id) },
+    `Waiter account ${target.adminId} deleted.`
+  );
 });

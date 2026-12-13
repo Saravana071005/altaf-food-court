@@ -1,62 +1,88 @@
+import { ORDER_STATUS } from '../constants/orderStatus.js';
 import { Customer } from '../models/Customer.js';
 import { Order } from '../models/Order.js';
-import { ORDER_STATUS } from '../constants/orderStatus.js';
+import { roundCurrency } from '../utils/pricing.js';
 
 /**
- * Race-safe atomic customer upsert keyed uniquely on canonical 10-digit mobileNumber.
- * Retries once automatically if a concurrent insert wins the unique-index race (E11000).
+ * Race-safe MongoDB customer upsert keyed uniquely on canonical 10-digit mobileNumber.
+ * Runs inside a MongoDB session/transaction when available.
  */
-export async function upsertCustomerOnOrderCreate({
-  name,
-  mobileNumber,
-  orderTotal,
-  orderDate = new Date(),
-}) {
-  const buildUpdate = () => ({
-    $setOnInsert: {
-      mobileNumber,
-      firstOrderDate: orderDate,
-    },
-    $set: {
-      name,
-      lastOrderDate: orderDate,
-    },
-    $addToSet: {
-      alternateNames: name,
-    },
-    $inc: {
-      totalOrders: 1,
-      totalAmountSpent: Number(orderTotal || 0),
-    },
-  });
+export async function upsertCustomerOnOrderCreate(
+  {
+    name,
+    mobileNumber,
+    orderTotal,
+    orderDate = new Date(),
+    orderUpdatesConsent,
+    marketingConsent,
+    privacyAccepted = false,
+    preferences,
+  },
+  session = null
+) {
+  const cleanAmount = roundCurrency(orderTotal || 0);
+  const setFields = {
+    name,
+  };
 
-  try {
-    return await Customer.findOneAndUpdate({ mobileNumber }, buildUpdate(), {
-      new: true,
-      upsert: true,
-      runValidators: true,
-      setDefaultsOnInsert: true,
-    });
-  } catch (err) {
-    if (err?.code === 11000) {
-      return Customer.findOneAndUpdate({ mobileNumber }, buildUpdate(), {
-        new: true,
-        upsert: false,
-        runValidators: true,
-      });
-    }
-    throw err;
+  if (orderUpdatesConsent !== undefined) {
+    setFields.orderUpdatesConsent = Boolean(orderUpdatesConsent);
   }
+  if (marketingConsent !== undefined) {
+    setFields.marketingConsent = Boolean(marketingConsent);
+    setFields.marketingConsentUpdatedAt = orderDate;
+  }
+  if (privacyAccepted) {
+    setFields.privacyPolicyAcceptedAt = orderDate;
+    setFields.privacyPolicyVersion = '2026-01';
+  }
+  if (preferences && typeof preferences === 'object') {
+    if (preferences.spiceLevel !== undefined) {
+      setFields['preferences.spiceLevel'] = String(preferences.spiceLevel || '').trim();
+    }
+    if (preferences.dietaryNotes !== undefined) {
+      setFields['preferences.dietaryNotes'] = String(preferences.dietaryNotes || '').trim().slice(0, 240);
+    }
+    if (preferences.preferredOrderType !== undefined) {
+      setFields['preferences.preferredOrderType'] = String(preferences.preferredOrderType || '').trim();
+    }
+  }
+
+  return Customer.findOneAndUpdate(
+    { mobileNumber },
+    {
+      $setOnInsert: {
+        mobileNumber,
+        firstOrderDate: orderDate,
+      },
+      $set: setFields,
+      $max: {
+        lastOrderDate: orderDate,
+      },
+      $inc: {
+        totalOrders: 1,
+        totalAmountSpent: cleanAmount,
+      },
+      $addToSet: {
+        alternateNames: name,
+      },
+    },
+    {
+      upsert: true,
+      returnDocument: 'after',
+      session,
+      setDefaultsOnInsert: true,
+    }
+  );
 }
 
 /**
- * Reconciles a customer's persisted summary stats from actual non-cancelled/non-rejected
- * database orders while preserving historical first/last timestamps cleanly.
+ * Reconciles a customer's persisted summary stats from non-cancelled / non-rejected orders.
  */
-export async function recalculateCustomerTotals(customerIdOrDoc) {
-  if (!customerIdOrDoc) return null;
-  const customerId = customerIdOrDoc._id || customerIdOrDoc;
-  const customer = await Customer.findById(customerId);
+export async function recalculateCustomerTotals(customerId, session = null) {
+  if (!customerId) return null;
+
+  const customer = await Customer.findById(customerId).session(session);
   if (!customer) return null;
 
   const orders = await Order.find({
@@ -64,25 +90,35 @@ export async function recalculateCustomerTotals(customerIdOrDoc) {
   })
     .select('orderStatus totalAmount createdAt')
     .sort({ createdAt: 1 })
+    .session(session)
     .lean();
 
   if (orders.length === 0) {
-    return customer;
+    return customer.toObject();
   }
 
   const activeOrders = orders.filter(
     (o) => ![ORDER_STATUS.CANCELLED, ORDER_STATUS.REJECTED].includes(o.orderStatus)
   );
-
   const totalOrders = activeOrders.length;
-  const totalAmountSpent = activeOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
+  const totalAmountSpent = roundCurrency(
+    activeOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0)
+  );
   const firstOrderDate = orders[0].createdAt || customer.firstOrderDate;
   const lastOrderDate = orders[orders.length - 1].createdAt || customer.lastOrderDate;
 
-  customer.totalOrders = totalOrders;
-  customer.totalAmountSpent = totalAmountSpent;
-  customer.firstOrderDate = firstOrderDate;
-  customer.lastOrderDate = lastOrderDate;
-  await customer.save();
-  return customer;
+  const updated = await Customer.findByIdAndUpdate(
+    customer._id,
+    {
+      $set: {
+        totalOrders,
+        totalAmountSpent,
+        firstOrderDate,
+        lastOrderDate,
+      },
+    },
+    { returnDocument: 'after', session }
+  ).lean();
+
+  return updated || customer.toObject();
 }

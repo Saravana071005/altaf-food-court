@@ -1,7 +1,9 @@
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
-import { normalizeUserRole, User } from '../models/User.js';
+import { User } from '../models/User.js';
 import { sendError } from '../utils/apiResponse.js';
+import { normalizeUserRole } from '../utils/userRoles.js';
 
 export async function requireAuth(req, res, next) {
   try {
@@ -12,7 +14,14 @@ export async function requireAuth(req, res, next) {
 
     const token = authHeader.slice(7).trim();
     const decoded = jwt.verify(token, env.jwtSecret);
-    const user = await User.findById(decoded.sub).select('-passwordHash');
+    const userId = String(decoded?.sub || '').trim();
+    if (!mongoose.Types.ObjectId.isValid(userId)) {
+      return sendError(res, 'Invalid or expired authentication session.', 401);
+    }
+
+    const user = await User.findById(userId)
+      .select('_id adminId name role isActive')
+      .lean();
     if (!user) {
       return sendError(res, 'Authenticated account no longer exists.', 401);
     }
@@ -22,15 +31,18 @@ export async function requireAuth(req, res, next) {
 
     const normalizedRole = normalizeUserRole(user.role);
     req.user = {
-      id: user._id.toString(),
-      _id: user._id,
+      id: String(user._id),
+      _id: String(user._id),
       adminId: user.adminId,
       name: user.name,
       role: normalizedRole,
       isActive: user.isActive !== false,
     };
     return next();
-  } catch {
+  } catch (err) {
+    if (err?.statusCode === 503) {
+      return sendError(res, err.message, 503);
+    }
     return sendError(res, 'Invalid or expired authentication session.', 401);
   }
 }
@@ -52,6 +64,7 @@ export function requireRole(...allowedRoles) {
 
 export const requireAdminOnly = requireRole('ADMIN');
 export const requireKitchenRole = requireRole('ADMIN', 'CHEF');
-
-// Strict alias: all admin routes calling requireAdminRole allow ONLY authenticated ADMIN users
+export const requireWaiterRole = requireRole('ADMIN', 'WAITER');
+export const requireWaiterOnly = requireRole('WAITER');
+export const requireStaffRole = requireRole('ADMIN', 'CHEF', 'WAITER');
 export const requireAdminRole = requireAdminOnly;

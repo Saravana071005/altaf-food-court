@@ -12,3 +12,25 @@ export const TABLE_OCCUPANCY_LABELS = {
   OCCUPIED: 'Occupied',
   HAS_ACTIVE_ORDER: 'Has Active Order',
 };
+
+export const TABLE_ENGAGEMENT_STATUS = {
+  AVAILABLE: 'AVAILABLE',
+  WAITER_ASSIGNED: 'WAITER_ASSIGNED',
+  OCCUPIED: 'OCCUPIED',
+  ORDER_PENDING: 'ORDER_PENDING',
+  PREPARING: 'PREPARING',
+  SERVED: 'SERVED',
+  BILL_PENDING: 'BILL_PENDING',
+  COMPLETED: 'COMPLETED',
+};
+
+export const TABLE_ENGAGEMENT_LABELS = {
+  AVAILABLE: 'Available',
+  WAITER_ASSIGNED: 'Waiter Assigned',
+  OCCUPIED: 'Occupied',
+  ORDER_PENDING: 'Order Pending',
+  PREPARING: 'Preparing',
+  SERVED: 'Served',
+  BILL_PENDING: 'Bill Pending',
+  COMPLETED: 'Completed',
+};

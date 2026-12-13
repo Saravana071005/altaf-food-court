@@ -6,14 +6,15 @@ export async function requireDatabase(req, res, next) {
   try {
     await ensureDatabaseReady(seedInitialDatabase);
   } catch (error) {
-    console.error('[DatabaseMiddleware] Error ensuring DB connection:', error.message);
+    console.error('[MongoMiddleware] Connection check error:', error.message);
   }
 
   const health = getDatabaseHealth();
   if (!health.connected) {
     return sendError(
       res,
-      'MongoDB Atlas is not connected. Verify MONGODB_URI in backend environment variables.',
+      health.error ||
+        'MongoDB Atlas database is not connected. Verify MONGODB_URI in backend/.env or Desktop Settings.',
       503,
       health
     );

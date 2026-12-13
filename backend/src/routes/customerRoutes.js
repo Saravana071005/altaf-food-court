@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import {
+  deleteCustomerRecord,
   exportAllCustomerHistories,
   getCustomerOrderHistory,
   listCustomers,
+  updateCustomerDetails,
 } from '../controllers/customerController.js';
 import { requireAdminOnly, requireAuth } from '../middleware/authMiddleware.js';
 import { requireDatabase } from '../middleware/dbReadyMiddleware.js';
@@ -15,5 +17,7 @@ router.use(requireDatabase, requireAuth, requireAdminOnly);
 router.get('/', listCustomers);
 router.get('/export-history', exportAllCustomerHistories);
 router.get('/:customerId/orders', getCustomerOrderHistory);
+router.patch('/:customerId', updateCustomerDetails);
+router.delete('/:customerId', deleteCustomerRecord);
 
 export default router;
