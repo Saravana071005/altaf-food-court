@@ -451,40 +451,45 @@ body {
   overflow: hidden;
   border: 2px solid var(--brand-silver);
   background: #0f172a;
-  min-height: 270px;
+  min-height: 290px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.scanner-reader-host {
-  width: 100%;
-  min-height: 270px;
-  position: relative;
-  background: #0f172a;
+.scanner-frame-box--live {
+  background: #000000;
 }
 
-.scanner-reader-host--hidden {
+.scanner-video-el {
+  width: 100%;
+  height: 290px;
+  object-fit: cover;
+  display: block;
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.scanner-video-el--hidden {
   position: absolute;
   width: 1px;
   height: 1px;
-  min-height: 1px;
   opacity: 0;
   pointer-events: none;
-  overflow: hidden;
 }
 
-#altaf-waiter-qr-reader video {
-  width: 100% !important;
-  height: 280px !important;
-  object-fit: cover !important;
-  display: block !important;
-  background: #0f172a;
+.scanner-video-el--visible {
+  position: relative;
+  width: 100%;
+  height: 290px;
+  opacity: 1;
 }
 
 .scanner-reticle-overlay {
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   display: flex;
   align-items: center;
@@ -492,12 +497,12 @@ body {
 }
 
 .scanner-reticle-box {
-  width: 66%;
-  max-width: 220px;
+  width: 64%;
+  max-width: 210px;
   aspect-ratio: 1;
-  border: 2px solid rgba(255, 255, 255, 0.72);
+  border: 2.5px solid rgba(255, 255, 255, 0.85);
   border-radius: 14px;
-  box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.28);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.22);
 }
 
 .scanner-live-badge {
