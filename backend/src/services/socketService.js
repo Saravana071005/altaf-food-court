@@ -1,7 +1,7 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { env } from '../config/env.js';
+import { isOriginAllowed } from '../config/env.js';
 import { User } from '../models/User.js';
 import { normalizeUserRole } from '../utils/userRoles.js';
 
@@ -67,15 +67,7 @@ export function initSocketServer(httpServer) {
   ioInstance = new Server(httpServer, {
     cors: {
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        const normalized = origin.trim().replace(/\/+$/, '');
-        if (env.allowedOrigins.includes(normalized)) return callback(null, true);
-        if (
-          (env.desktopMode || env.host === '127.0.0.1' || env.host === 'localhost') &&
-          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
-        ) {
-          return callback(null, true);
-        }
+        if (isOriginAllowed(origin)) return callback(null, true);
         return callback(new Error(`Socket origin ${origin} not permitted by CORS.`));
       },
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],

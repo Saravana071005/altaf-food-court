@@ -305,6 +305,28 @@ export function isCloudinaryConfigured() {
   );
 }
 
+const OWN_VERCEL_PROJECT_ORIGIN_RE =
+  /^https:\/\/(althaf-website|altaf-food-court-ordering|altaf-food-court-g5ff)(-[a-z0-9-]+)?\.vercel\.app$/i;
+
+/**
+ * Validates HTTP and Socket.IO request origins against configured app URLs,
+ * ALTHAF FOOD COURT Vercel preview URLs, and localhost in desktop/dev mode.
+ */
+export function isOriginAllowed(origin) {
+  if (!origin) return true;
+  const normalized = String(origin).trim().replace(/\/+$/, '');
+  if (!normalized) return true;
+  if (env.allowedOrigins.includes(normalized)) return true;
+  if (OWN_VERCEL_PROJECT_ORIGIN_RE.test(normalized)) return true;
+  if (
+    (env.desktopMode || env.host === '127.0.0.1' || env.host === 'localhost') &&
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function getSafeEnvDiagnostics() {
   const uriCheck = inspectMongoUriState(env.mongodbUri);
   return {

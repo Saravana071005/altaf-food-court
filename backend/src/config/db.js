@@ -125,31 +125,37 @@ export async function connectDatabase() {
     return connectPromise;
   }
 
-  connectPromise = mongoose
-    .connect(env.mongodbUri, {
-      dbName: env.mongodbDatabase || undefined,
-      maxPoolSize: env.mongodbMaxPoolSize || 20,
-      minPoolSize: 2,
-      serverSelectionTimeoutMS: 8000,
-      socketTimeoutMS: 45000,
-      connectTimeoutMS: 10000,
-      retryWrites: true,
-    })
-    .then(() => {
+  connectPromise = (async () => {
+    try {
+      if (mongoose.connection.readyState === 3) {
+        await mongoose.disconnect().catch(() => {});
+      }
+
+      await mongoose.connect(env.mongodbUri, {
+        dbName: env.mongodbDatabase || undefined,
+        maxPoolSize: env.mongodbMaxPoolSize || 20,
+        minPoolSize: process.env.VERCEL ? 0 : 2,
+        serverSelectionTimeoutMS: 8000,
+        socketTimeoutMS: 45000,
+        connectTimeoutMS: 10000,
+        retryWrites: true,
+      });
+
       lastError = null;
       lastErrorCategory = null;
       lastConnectedAt = new Date().toISOString();
       console.log(`[MongoDB] Connected cleanly to database "${mongoose.connection.name || env.mongodbDatabase}".`);
       return true;
-    })
-    .catch((err) => {
+    } catch (err) {
       const classified = classifyMongoConnectionError(err);
       lastError = classified.message;
       lastErrorCategory = classified.category;
-      connectPromise = null;
       console.error(`[MongoDB] Connection failed (${classified.category}): ${classified.message}`);
       return false;
-    });
+    } finally {
+      connectPromise = null;
+    }
+  })();
 
   return connectPromise;
 }

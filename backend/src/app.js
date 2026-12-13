@@ -6,7 +6,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 
-import { env } from './config/env.js';
+import { env, isOriginAllowed } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
 import categoryRoutes from './routes/categoryRoutes.js';
@@ -38,15 +38,7 @@ export function createExpressApp() {
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        const normalized = origin.trim().replace(/\/+$/, '');
-        if (env.allowedOrigins.includes(normalized)) return callback(null, true);
-        if (
-          (env.desktopMode || env.host === '127.0.0.1' || env.host === 'localhost') &&
-          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
-        ) {
-          return callback(null, true);
-        }
+        if (isOriginAllowed(origin)) return callback(null, true);
         const err = new Error(`Origin ${origin} not permitted by CORS.`);
         err.statusCode = 403;
         return callback(err);
