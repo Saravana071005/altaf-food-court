@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, QrCode } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, ArrowRight, QrCode } from 'lucide-react';
+import { formatTableLabel } from '../../../../shared/utils/formatters.js';
 import QrScannerPanel from '../components/QrScannerPanel';
 import WaiterShell from '../components/WaiterShell';
 import { useWaiter } from '../context/WaiterContext';
 
 export default function ScannerPage() {
-  const { scanQrToken, showToast } = useWaiter();
+  const { scanQrToken, authorizedTablesToday, businessDate, showToast } = useWaiter();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -54,8 +55,27 @@ export default function ScannerPage() {
           <QrCode size={18} /> Scan Table QR
         </h1>
         <p style={{ margin: '0.2rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-          Scan physical QR codes for Table 01 – Table 06 to unlock ordering.
+          Scan physical QR codes once per business day{businessDate ? ` (${businessDate})` : ''} to unlock Table 01 – Table 06.
         </p>
+        {authorizedTablesToday?.length > 0 ? (
+          <div style={{ marginTop: '0.65rem' }}>
+            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--brand-navy)', marginBottom: '0.35rem' }}>
+              Unlocked Today (Direct Access):
+            </div>
+            <div className="waiter-scroll-chips">
+              {authorizedTablesToday.map((tbl) => (
+                <Link
+                  key={tbl.tableNumber}
+                  to={`/table/${tbl.tableNumber}`}
+                  className="btn btn-secondary btn-sm"
+                  style={{ minHeight: 36 }}
+                >
+                  {formatTableLabel(tbl.tableNumber)} <ArrowRight size={13} />
+                </Link>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {urlScanError ? (

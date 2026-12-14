@@ -129,7 +129,7 @@ export async function seedInitialDatabase() {
           tableNumber: num,
           capacity: TABLE_CAPACITY,
           occupancyStatus: TABLE_OCCUPANCY.AVAILABLE,
-          qrPath: `/order?table=${num}`,
+          qrPath: `/?table=${num}#availability`,
         },
       },
       { upsert: true, new: true }

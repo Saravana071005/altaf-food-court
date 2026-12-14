@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import {
+  cancelWaiterOrder,
+  closeWaiterTable,
   createWaiterTableOrder,
   getPublicQrNotice,
   getWaiterTableDetails,
   listWaiterTables,
+  markWaiterOrderItemServed,
   markWaiterOrderServed,
   scanWaiterTableQr,
 } from '../controllers/waiterController.js';
@@ -37,6 +40,9 @@ router.post('/qr/scan', requireAuth, requireWaiterRole, qrScanRateLimit, scanWai
 router.get('/tables', requireAuth, requireWaiterRole, listWaiterTables);
 router.get('/tables/:tableNumber', requireAuth, requireWaiterRole, getWaiterTableDetails);
 router.post('/tables/:tableNumber/orders', requireAuth, requireWaiterRole, createWaiterTableOrder);
+router.post('/tables/:tableNumber/close', requireAuth, requireWaiterRole, closeWaiterTable);
 router.patch('/orders/:id/serve', requireAuth, requireWaiterRole, markWaiterOrderServed);
+router.patch('/orders/:id/items/:itemId/serve', requireAuth, requireWaiterRole, markWaiterOrderItemServed);
+router.post('/orders/:id/cancel', requireAuth, requireWaiterRole, cancelWaiterOrder);
 
 export default router;

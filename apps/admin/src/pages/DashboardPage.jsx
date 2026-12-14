@@ -26,7 +26,11 @@ import {
 import { AVAILABILITY, isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
 import {
   CHEF_VISIBLE_STATUSES,
+  deriveOrderItemStatus,
+  ITEM_STATUS,
+  ITEM_STATUS_LABELS,
   normalizeOrderStatus,
+  NOTIFICATION_TYPES,
   ORDER_STATUS,
 } from '../../../../shared/constants/orderStatus.js';
 import { PAYMENT_STATUS } from '../../../../shared/constants/payment.js';
@@ -62,6 +66,33 @@ function getLocalDateKey(isoString) {
   return `${y}-${m}-${day}`;
 }
 
+function formatWaitDurationShort(ms) {
+  const safeSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const mins = Math.floor(safeSeconds / 60);
+  const secs = safeSeconds % 60;
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
+  }
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
+function getItemPillStyle(status, isDelayed = false) {
+  if (isDelayed && status === ITEM_STATUS.READY) {
+    return { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' };
+  }
+  if (status === ITEM_STATUS.READY) {
+    return { background: '#dcfce7', color: '#15803d', border: '1px solid #86efac' };
+  }
+  if (status === ITEM_STATUS.PREPARING) {
+    return { background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' };
+  }
+  if (status === ITEM_STATUS.SERVED) {
+    return { background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' };
+  }
+  return { background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' };
+}
+
 function getKitchenSubLabel(orderStatus) {
   if (orderStatus === ORDER_STATUS.READY) return 'Kitchen: Ready to Serve';
   if (orderStatus === ORDER_STATUS.PREPARING) return 'Kitchen: Preparing';
@@ -72,24 +103,20 @@ function getKitchenSubLabel(orderStatus) {
 function computeOrderTiming(order, nowMs) {
   const status = order.orderStatus;
   const startIso =
-    order.kitchenSentAt || order.acceptedAt || order.createdAt || order.updatedAt;
+    order.createdAt || order.kitchenSentAt || order.acceptedAt || order.updatedAt;
   const startMs = Date.parse(startIso);
 
-  const isTerminal = [
-    ORDER_STATUS.SERVED,
-    ORDER_STATUS.COMPLETED,
-    ORDER_STATUS.CANCELLED,
-    ORDER_STATUS.REJECTED,
-  ].includes(status);
+  const isPaid = order.paymentStatus === PAYMENT_STATUS.PAID;
+  const isCancelledOrRejected =
+    status === ORDER_STATUS.CANCELLED || status === ORDER_STATUS.REJECTED;
+  const isServed = status === ORDER_STATUS.SERVED || status === ORDER_STATUS.COMPLETED;
 
-  const endIso =
-    status === ORDER_STATUS.SERVED || status === ORDER_STATUS.COMPLETED
-      ? order.servedAt || order.completedAt || null
-      : status === ORDER_STATUS.CANCELLED
-        ? order.cancelledAt || null
-        : status === ORDER_STATUS.REJECTED
-          ? order.rejectedAt || null
-          : null;
+  // Overall order timer keeps running until payment is verified or session is closed
+  const isTerminal = isCancelledOrRejected || Boolean(order.sessionClosedAt) || (isServed && isPaid);
+
+  const endIso = isCancelledOrRejected
+    ? order.cancelledAt || order.rejectedAt || null
+    : order.sessionClosedAt || (isServed && isPaid ? order.paidAt || order.servedAt : null);
 
   const endMs = endIso ? Date.parse(endIso) : null;
   const effectiveNow = isTerminal && Number.isFinite(endMs) ? endMs : nowMs;
@@ -98,13 +125,15 @@ function computeOrderTiming(order, nowMs) {
   return {
     elapsedFormatted: formatDurationHMS(elapsedMs),
     isAwaitingAcceptance: [ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(status),
+    isAwaitingPayment: isServed && !isPaid && !order.sessionClosedAt,
     isTerminal,
     endIso,
   };
 }
 
-function FoodSnapshotTooltip({ order, onClose }) {
+function FoodSnapshotTooltip({ order, onClose, nowMs = Date.now(), thresholdMinutes = 8 }) {
   if (!order) return null;
+  const thresholdMs = Math.max(1, Number(thresholdMinutes || 8)) * 60 * 1000;
   return (
     <div className="food-tooltip-card" role="dialog" aria-label={`Order ${order.orderCode} food details`}>
       <div className="food-tooltip-card__head">
@@ -129,22 +158,42 @@ function FoodSnapshotTooltip({ order, onClose }) {
           const qty = Number(item.quantity || 1);
           const unitPrice = Number(item.unitPrice || 0);
           const itemTotal = Number(item.finalLineTotal ?? item.lineTotal ?? unitPrice * qty);
+          const itemSt = deriveOrderItemStatus(item, order.orderStatus);
+          const readyMs = item.kitchenReadyAt ? Date.parse(item.kitchenReadyAt) : NaN;
+          const servedMs = item.servedAt ? Date.parse(item.servedAt) : NaN;
+          const waitMs = Number.isFinite(readyMs)
+            ? Math.max(0, (Number.isFinite(servedMs) ? servedMs : nowMs) - readyMs)
+            : 0;
+          const isDelayed =
+            Boolean(item.delayExceeded) ||
+            (itemSt === ITEM_STATUS.READY && Number.isFinite(readyMs) && waitMs >= thresholdMs);
           return (
-            <div key={`${item.productId || idx}-${idx}`} className="food-tooltip-card__item">
-              <div style={{ fontWeight: 700, color: 'var(--brand-navy)' }}>
-                Product: {item.productName}
+            <div key={`${item.itemId || item.productId || idx}-${idx}`} className="food-tooltip-card__item">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontWeight: 700, color: 'var(--brand-navy)' }}>
+                  {item.productName} × {qty}
+                </span>
+                <span
+                  style={{
+                    ...getItemPillStyle(itemSt, isDelayed),
+                    fontSize: '0.68rem',
+                    fontWeight: 700,
+                    padding: '0.1rem 0.42rem',
+                    borderRadius: 999,
+                  }}
+                >
+                  {isDelayed && itemSt === ITEM_STATUS.READY ? 'DELAYED' : ITEM_STATUS_LABELS[itemSt] || itemSt}
+                </span>
               </div>
               <div className="food-tooltip-card__meta">
-                <span>Quantity: <strong>{qty}</strong></span>
-                <span>Unit Price: <strong>{formatCurrency(unitPrice)}</strong></span>
-                <span>Item Total: <strong>{formatCurrency(itemTotal)}</strong></span>
+                <span>Price: <strong>{formatCurrency(unitPrice)}</strong></span>
+                <span>Total: <strong>{formatCurrency(itemTotal)}</strong></span>
               </div>
-              {item.categoryName ? (
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                  Category: {item.categoryName}
-                  {item.hasOffer && item.originalUnitPrice ? ` • Orig ${formatCurrency(item.originalUnitPrice)}` : ''}
-                </div>
-              ) : null}
+              <div style={{ fontSize: '0.69rem', color: isDelayed ? '#b91c1c' : 'var(--text-secondary)', marginTop: 2 }}>
+                {item.kitchenReadyAt ? `Ready: ${formatOrderTime(item.kitchenReadyAt)}` : 'Not Ready yet'}
+                {item.servedAt ? ` • Served: ${formatOrderTime(item.servedAt)}` : ''}
+                {Number.isFinite(readyMs) ? ` • Wait: ${formatWaitDurationShort(waitMs)}` : ''}
+              </div>
             </div>
           );
         })}
@@ -178,6 +227,9 @@ export default function DashboardPage() {
     products,
     categories,
     orders,
+    settings,
+    activeNotifications = [],
+    acknowledgeNotification,
     loadingData,
     realtimeStatus,
     lastSyncedAt,
@@ -186,6 +238,8 @@ export default function DashboardPage() {
     markOrderPaid,
     showToast,
   } = useAdmin();
+
+  const servingThresholdMinutes = Number(settings?.servingDelayThresholdMinutes || 8);
 
   // 1-second tick for real-time HH:MM:SS timers driven by server timestamps
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -494,14 +548,21 @@ export default function DashboardPage() {
 
         {isServed ? (
           <span className="live-status-pill live-status-pill--served">
-            <CheckCheck size={12} /> SERVED
+            <CheckCheck size={12} /> {isPaid ? 'SERVED & CLOSED' : 'ALL SERVED • AWAITING PAYMENT'}
           </span>
         ) : null}
 
         {isCancelledOrRejected ? (
-          <span className="live-status-pill live-status-pill--rejected">
-            <Ban size={12} /> {st}
-          </span>
+          <>
+            <span className="live-status-pill live-status-pill--rejected">
+              <Ban size={12} /> {st}
+            </span>
+            {order.cancelledReason ? (
+              <span className="live-status-subpill" title={order.cancelledReason}>
+                {order.cancelledReason}
+              </span>
+            ) : null}
+          </>
         ) : null}
 
         {!isCancelledOrRejected ? (
@@ -877,6 +938,70 @@ export default function DashboardPage() {
         </div>
 
         {/* Search, Date & Status Filter Bar */}
+        {activeNotifications.length > 0 ? (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+              padding: '0.75rem 0.9rem',
+              marginBottom: '0.75rem',
+              borderRadius: 'var(--radius-sm)',
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+            }}
+            aria-label="Active Delay and Payment Alerts"
+          >
+            {activeNotifications.map((n) => {
+              const isDelay = n.type === NOTIFICATION_TYPES.FOOD_SERVING_DELAY;
+              const waitMs = isDelay && n.kitchenReadyAt ? Math.max(0, nowMs - Date.parse(n.kitchenReadyAt)) : 0;
+              return (
+                <div
+                  key={n._id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                    flexWrap: 'wrap',
+                    padding: '0.45rem 0.65rem',
+                    borderRadius: 6,
+                    background: isDelay ? '#fef2f2' : '#FFFFFF',
+                    border: `1px solid ${isDelay ? '#fecaca' : '#fde68a'}`,
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span
+                      className={`badge ${isDelay ? 'badge-unavailable' : 'badge-limited'}`}
+                      style={{ fontSize: '0.68rem' }}
+                    >
+                      {n.title}
+                    </span>
+                    <strong style={{ color: 'var(--brand-navy)' }}>{n.message}</strong>
+                    {isDelay && n.kitchenReadyAt ? (
+                      <span style={{ color: '#b91c1c', fontWeight: 700, fontSize: '0.76rem' }}>
+                        (Ready {formatOrderTime(n.kitchenReadyAt)} • {formatWaitDurationShort(waitMs)})
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    {!n.acknowledgedByAdminAt ? (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => acknowledgeNotification(n._id).catch(() => {})}
+                      >
+                        Acknowledge
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
         <div className="live-orders-filters">
           <div className="live-orders-filters__row">
             <div className="search-input-wrap" style={{ flex: '1 1 230px', maxWidth: 340 }}>
@@ -994,6 +1119,15 @@ export default function DashboardPage() {
                       (s, i) => s + Number(i.quantity || 1),
                       0
                     );
+                    const thresholdMs = Math.max(1, Number(servingThresholdMinutes || 8)) * 60 * 1000;
+                    const hasDelayedItem = (order.items || []).some((it) => {
+                      const st = deriveOrderItemStatus(it, order.orderStatus);
+                      if (it.delayExceeded) return true;
+                      if (st === ITEM_STATUS.READY && it.kitchenReadyAt) {
+                        return nowMs - Date.parse(it.kitchenReadyAt) >= thresholdMs;
+                      }
+                      return false;
+                    });
 
                     return (
                       <tr
@@ -1001,7 +1135,7 @@ export default function DashboardPage() {
                         className={
                           isAwaitingAccept
                             ? 'live-row--pending'
-                            : CHEF_VISIBLE_STATUSES.includes(order.orderStatus)
+                            : CHEF_VISIBLE_STATUSES.includes(order.orderStatus) || timing.isAwaitingPayment
                               ? 'live-row--active'
                               : ''
                         }
@@ -1012,13 +1146,15 @@ export default function DashboardPage() {
                             {order.orderCode}
                           </strong>
                           <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                            {order.submittedByRole === 'WAITER'
-                              ? `Waiter${order.assignedWaiterId ? `: ${order.assignedWaiterId}` : ''}`
-                              : order.customerName || 'Guest QR Order'}
+                            {order.submittedByRole === 'WAITER' || order.assignedWaiterName || order.assignedWaiterId
+                              ? `Waiter: ${order.assignedWaiterName || order.assignedWaiterId || 'Staff'}${order.customerName ? ` • ${order.customerName}` : order.customerMobile ? ` • ${order.customerMobile}` : ''}`
+                              : order.customerName || order.customerMobile || 'Guest QR Order'}
                           </div>
-                          {order.acceptedByAdminId && !isAwaitingAccept ? (
-                            <div style={{ fontSize: '0.68rem', color: '#475569' }}>
-                              By: {order.acceptedByAdminId}
+                          {hasDelayedItem ? (
+                            <div style={{ marginTop: 3 }}>
+                              <span className="badge badge-unavailable" style={{ fontSize: '0.66rem' }}>
+                                DELAY ALERT
+                              </span>
                             </div>
                           ) : null}
                         </td>
@@ -1043,7 +1179,7 @@ export default function DashboardPage() {
                           </div>
                         </td>
 
-                        {/* 4. Food / Product Details with Hover Tooltip & Tap Popover */}
+                        {/* 4. Individual Food Preparation & Serving Status Details */}
                         <td>
                           <div
                             className="food-cell-trigger"
@@ -1058,19 +1194,66 @@ export default function DashboardPage() {
                               }
                               aria-label={`View food snapshot details for ${order.orderCode}`}
                             >
-                              <div className="food-cell-names">
-                                {(order.items || []).map((item, idx) => (
-                                  <span key={idx} className="food-cell-pill">
-                                    {item.productName} ×{item.quantity}
-                                  </span>
-                                ))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%' }}>
+                                {(order.items || []).map((item, idx) => {
+                                  const itemSt = deriveOrderItemStatus(item, order.orderStatus);
+                                  const readyMs = item.kitchenReadyAt ? Date.parse(item.kitchenReadyAt) : NaN;
+                                  const servedMs = item.servedAt ? Date.parse(item.servedAt) : NaN;
+                                  const waitMs = Number.isFinite(readyMs)
+                                    ? Math.max(0, (Number.isFinite(servedMs) ? servedMs : nowMs) - readyMs)
+                                    : 0;
+                                  const isItemDelayed =
+                                    Boolean(item.delayExceeded) ||
+                                    (itemSt === ITEM_STATUS.READY && Number.isFinite(readyMs) && waitMs >= thresholdMs);
+                                  return (
+                                    <div
+                                      key={idx}
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                        fontSize: '0.76rem',
+                                        flexWrap: 'wrap',
+                                      }}
+                                    >
+                                      <span style={{ fontWeight: 700, color: 'var(--brand-navy)' }}>
+                                        {item.productName} ×{item.quantity}
+                                      </span>
+                                      <span
+                                        style={{
+                                          ...getItemPillStyle(itemSt, isItemDelayed),
+                                          fontSize: '0.67rem',
+                                          fontWeight: 700,
+                                          padding: '0.08rem 0.38rem',
+                                          borderRadius: 999,
+                                        }}
+                                      >
+                                        {ITEM_STATUS_LABELS[itemSt] || itemSt}
+                                        {isItemDelayed ? ' • DELAY' : ''}
+                                      </span>
+                                      {item.kitchenReadyAt ? (
+                                        <span style={{ fontSize: '0.68rem', color: isItemDelayed ? '#b91c1c' : 'var(--text-secondary)' }}>
+                                          Ready {formatOrderTime(item.kitchenReadyAt)}
+                                          {item.servedAt ? ` • Served ${formatOrderTime(item.servedAt)} (${formatWaitDurationShort(waitMs)})` : ` (${formatWaitDurationShort(waitMs)})`}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
                               </div>
                               <span className="food-cell-hint">
-                                <Info size={12} /> {totalQty} item{totalQty === 1 ? '' : 's'} • Hover / Tap details
+                                <Info size={12} /> {totalQty} item{totalQty === 1 ? '' : 's'} • Snapshot &amp; Prices
                               </span>
                             </button>
 
-                            {isHovered ? <FoodSnapshotTooltip order={order} /> : null}
+                            {isHovered ? (
+                              <FoodSnapshotTooltip
+                                order={order}
+                                nowMs={nowMs}
+                                thresholdMinutes={servingThresholdMinutes}
+                              />
+                            ) : null}
                           </div>
                         </td>
 
@@ -1092,24 +1275,28 @@ export default function DashboardPage() {
                           </div>
                           <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                             {timing.isTerminal
-                              ? 'Completed'
-                              : timing.isAwaitingAcceptance
-                                ? 'Wait time'
-                                : 'Active timer'}
+                              ? 'Finalized'
+                              : timing.isAwaitingPayment
+                                ? 'Awaiting payment'
+                                : timing.isAwaitingAcceptance
+                                  ? 'Wait time'
+                                  : 'Active timer'}
                           </div>
                         </td>
 
                         {/* 7. End Time */}
                         <td>
-                          {timing.endIso ? (
+                          {order.sessionClosedAt || timing.endIso ? (
                             <>
                               <div style={{ fontWeight: 700, color: 'var(--brand-navy)', fontSize: '0.82rem' }}>
-                                {formatOrderTime(timing.endIso)}
+                                {formatOrderTime(order.sessionClosedAt || timing.endIso)}
                               </div>
                               <div style={{ fontSize: '0.69rem', color: 'var(--text-secondary)' }}>
                                 {isPaid && order.paidAt
                                   ? `Paid ${formatOrderTime(order.paidAt)}`
-                                  : formatOrderDate(timing.endIso)}
+                                  : order.sessionClosedAt
+                                    ? `Closed (${order.closedByRole === 'WAITER' ? 'Waiter' : 'Session'})`
+                                    : formatOrderDate(timing.endIso)}
                               </div>
                             </>
                           ) : (
@@ -1254,6 +1441,8 @@ export default function DashboardPage() {
           <div style={{ width: '100%', maxWidth: 430 }}>
             <FoodSnapshotTooltip
               order={pinnedFoodOrder}
+              nowMs={nowMs}
+              thresholdMinutes={servingThresholdMinutes}
               onClose={() => setPinnedFoodOrder(null)}
             />
           </div>

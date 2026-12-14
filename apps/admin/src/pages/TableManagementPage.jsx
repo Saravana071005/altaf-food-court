@@ -21,7 +21,7 @@ import {
   formatOrderTime,
   formatTableLabel,
 } from '../../../../shared/utils/formatters.js';
-import { buildTableOrderUrl, resolveOrderingBaseUrl } from '../api/client';
+import { buildTableAvailabilityUrl, resolveAvailabilityBaseUrl } from '../api/client';
 import QrCodeDisplay from '../components/QrCodeDisplay';
 import { OrderStatusBadge, PaymentStatusBadge } from '../components/StatusBadges';
 import { useAdmin } from '../context/AdminContext';
@@ -63,10 +63,10 @@ export default function TableManagementPage() {
   }, [loadTableMonitoring]);
 
   const {
-    baseOrderUrl,
-    isValid: hasValidOrderingUrl,
-    errorMessage: orderingUrlError,
-  } = resolveOrderingBaseUrl(settings);
+    baseAvailabilityUrl,
+    isValid: hasValidAvailabilityUrl,
+    errorMessage: availabilityUrlError,
+  } = resolveAvailabilityBaseUrl(settings);
 
   const monitoringList = tableMonitoring?.tables?.length ? tableMonitoring.tables : tables;
   const activeWaiters = (tableMonitoring?.waiters || []).filter((w) => w.isActive !== false);
@@ -161,7 +161,7 @@ export default function TableManagementPage() {
         </div>
       </div>
 
-      {!hasValidOrderingUrl ? (
+      {!hasValidAvailabilityUrl ? (
         <div
           role="alert"
           className="card"
@@ -178,7 +178,7 @@ export default function TableManagementPage() {
           }}
         >
           <AlertTriangle size={17} style={{ flexShrink: 0 }} />
-          <span>{orderingUrlError}</span>
+          <span>{availabilityUrlError}</span>
         </div>
       ) : null}
 
@@ -496,8 +496,8 @@ export default function TableManagementPage() {
                   );
                   const custStatus = custQr?.status || selectedMonitored.customerQrStatus || 'ACTIVE';
                   const custActive = custStatus === 'ACTIVE';
-                  const custUrl = hasValidOrderingUrl
-                    ? custQr?.qrValue || buildTableOrderUrl(baseOrderUrl, selectedMonitored.tableNumber)
+                  const custUrl = hasValidAvailabilityUrl
+                    ? custQr?.qrValue || buildTableAvailabilityUrl(baseAvailabilityUrl, selectedMonitored.tableNumber)
                     : '';
 
                   return (
@@ -507,6 +507,7 @@ export default function TableManagementPage() {
                           value={custUrl}
                           size={84}
                           alt={`${formatTableLabel(selectedMonitored.tableNumber)} QR`}
+                          requirePublicUrl
                         />
                       ) : (
                         <div
@@ -531,12 +532,12 @@ export default function TableManagementPage() {
                       )}
                       <div>
                         <div style={{ fontWeight: 700, color: 'var(--color-burgundy-dark)' }}>
-                          Customer Self-Ordering QR URL{' '}
+                          Customer Dining QR URL (Availability Menu){' '}
                           <span className={`badge ${custActive ? 'badge-available' : custStatus === 'DISABLED' ? 'badge-limited' : 'badge-unavailable'}`} style={{ marginLeft: 4 }}>
                             {custActive ? 'Active' : custStatus === 'DISABLED' ? 'Disabled' : custStatus === 'REVOKED' ? 'Revoked' : 'Not Generated'}
                           </span>
                         </div>
-                        {hasValidOrderingUrl && custActive ? (
+                        {hasValidAvailabilityUrl && custActive ? (
                           <>
                             <code style={{ fontSize: '0.78rem', color: 'var(--color-burgundy)', wordBreak: 'break-all' }}>
                               {custUrl}
@@ -548,13 +549,13 @@ export default function TableManagementPage() {
                                 rel="noreferrer"
                                 className="btn btn-outline btn-sm"
                               >
-                                Open Customer View <ExternalLink size={13} />
+                                Open Availability Menu <ExternalLink size={13} />
                               </a>
                             </div>
                           </>
-                        ) : !hasValidOrderingUrl ? (
+                        ) : !hasValidAvailabilityUrl ? (
                           <div style={{ fontSize: '0.8rem', color: 'var(--status-unavailable-text)', marginTop: 4 }}>
-                            Set <code>VITE_ORDERING_APP_URL</code> to enable production Customer QR links.
+                            Set <code>VITE_AVAILABILITY_APP_URL</code> to enable production Customer QR links.
                           </div>
                         ) : (
                           <div style={{ fontSize: '0.8rem', color: 'var(--color-muted)', marginTop: 4 }}>

@@ -18,7 +18,7 @@ import {
 import { formatOrderTime, formatTableLabel } from '../../../../shared/utils/formatters.js';
 import {
   IS_DESKTOP_SHELL,
-  resolveOrderingBaseUrl,
+  resolveAvailabilityBaseUrl,
   resolveWaiterBaseUrl,
 } from '../api/client';
 import BrandLogo from '../components/BrandLogo';
@@ -28,6 +28,7 @@ import { useAdmin } from '../context/AdminContext';
 const SOURCE_LABELS = {
   env: 'Deployment Environment URL',
   settings: 'Saved Admin Settings',
+  default: 'Verified Production URL',
   'dev-fallback': 'Local / Desktop URL',
   missing: 'Not Configured',
 };
@@ -68,12 +69,12 @@ export default function QrCodesPage() {
   const [loadingCustomerQrs, setLoadingCustomerQrs] = useState(true);
 
   const {
-    baseOrderUrl,
-    isValid: hasValidOrderingUrl,
-    isLocalhost: isOrderingLocalhost,
-    source: orderingUrlSource,
-    errorMessage: orderingUrlError,
-  } = resolveOrderingBaseUrl(settings);
+    baseAvailabilityUrl,
+    isValid: hasValidAvailabilityUrl,
+    isLocalhost: isAvailabilityLocalhost,
+    source: availabilityUrlSource,
+    errorMessage: availabilityUrlError,
+  } = resolveAvailabilityBaseUrl(settings);
 
   const {
     baseWaiterUrl,
@@ -103,7 +104,7 @@ export default function QrCodesPage() {
   useEffect(() => {
     let active = true;
     setLoadingCustomerQrs(true);
-    loadCustomerQrCodes(baseOrderUrl)
+    loadCustomerQrCodes(baseAvailabilityUrl)
       .catch((err) => {
         if (active) showToast(err?.message || 'Failed to load Customer QR status.', 'error');
       })
@@ -113,22 +114,22 @@ export default function QrCodesPage() {
     return () => {
       active = false;
     };
-  }, [baseOrderUrl, loadCustomerQrCodes, showToast]);
+  }, [baseAvailabilityUrl, loadCustomerQrCodes, showToast]);
 
   // Keep Waiter & Customer QR lists synchronized whenever live table state refreshes
   useEffect(() => {
     if (!tables.length) return;
     loadWaiterQrCodes(baseWaiterUrl).catch(() => {});
-    loadCustomerQrCodes(baseOrderUrl).catch(() => {});
-  }, [tables, baseWaiterUrl, baseOrderUrl, loadWaiterQrCodes, loadCustomerQrCodes]);
+    loadCustomerQrCodes(baseAvailabilityUrl).catch(() => {});
+  }, [tables, baseWaiterUrl, baseAvailabilityUrl, loadWaiterQrCodes, loadCustomerQrCodes]);
 
   const handleDownloadCustomer = async (qrRow) => {
     if (!qrRow?.qrValue || qrRow.status !== 'ACTIVE') {
       showToast(`Table 0${qrRow?.tableNumber} Customer QR is ${getQrStatusMeta(qrRow?.status).label}. Activate or generate it first.`, 'warning');
       return;
     }
-    if (!hasValidOrderingUrl) {
-      showToast(orderingUrlError || 'Ordering Website URL is not configured.', 'error');
+    if (!hasValidAvailabilityUrl) {
+      showToast(availabilityUrlError || 'Availability Website URL is not configured.', 'error');
       return;
     }
     try {
@@ -136,9 +137,11 @@ export default function QrCodesPage() {
         tableNumber: qrRow.tableNumber,
         targetUrl: qrRow.qrValue,
         restaurantName,
-        subtitle: `SCAN FOR DINE-IN MENU • REF ${qrRow.publicRefCode || ''}`.trim(),
+        subtitle: `SCAN FOR LIVE MENU • REF ${qrRow.publicRefCode || ''}`.trim(),
+        caption: `${formatTableLabel(qrRow.tableNumber)} • Live Menu & Food Availability`,
+        requirePublicUrl: true,
       });
-      showToast(`Downloaded ${formatTableLabel(qrRow.tableNumber)} Customer QR PNG.`, 'success');
+      showToast(`Downloaded ${formatTableLabel(qrRow.tableNumber)} Customer Menu QR PNG.`, 'success');
     } catch (err) {
       showToast(err?.message || 'Failed to download PNG.', 'error');
     }
@@ -216,7 +219,7 @@ export default function QrCodesPage() {
           version: t.customerQrVersion || 0,
           publicRefCode: t.customerQrPublicRefCode || '',
           qrValue: '',
-          legacyPath: t.qrPath || `/order?table=${t.tableNumber}`,
+          legacyPath: t.qrPath && !/^\/order\?table=/i.test(t.qrPath) ? t.qrPath : `/?table=${t.tableNumber}#availability`,
         }));
 
   const previewTargetUrl = previewTable?.qrValue || '';
@@ -249,7 +252,7 @@ export default function QrCodesPage() {
             className={`btn btn-sm ${qrMode === 'CUSTOMER' ? 'btn-primary' : 'btn-outline'}`}
             onClick={() => setQrMode('CUSTOMER')}
           >
-            <QrCode size={15} /> Customer Self-Order QRs (Dine-In Menu)
+            <QrCode size={15} /> Customer Dining QRs (Availability Menu)
           </button>
         </div>
 
@@ -613,35 +616,32 @@ export default function QrCodesPage() {
           >
             <div>
               <strong style={{ color: 'var(--color-burgundy-dark)' }}>
-                6 Customer Self-Order Table QR Codes
+                6 Customer Dining Table QR Codes (Availability Digital Menu)
               </strong>
               <div style={{ fontSize: '0.84rem', color: 'var(--color-muted)', marginTop: 2 }}>
-                Target Ordering Base URL:{' '}
-                {hasValidOrderingUrl ? (
+                Target Availability Website URL:{' '}
+                {hasValidAvailabilityUrl ? (
                   <>
-                    <code>{baseOrderUrl}</code>{' '}
+                    <code>{baseAvailabilityUrl}</code>{' '}
                     <span style={{ fontSize: '0.76rem', fontWeight: 600 }}>
-                      ({SOURCE_LABELS[orderingUrlSource]})
+                      ({SOURCE_LABELS[availabilityUrlSource] || 'Production URL'})
                     </span>
-                    {IS_DESKTOP_SHELL && isOrderingLocalhost
-                      ? ' • Using local Desktop URL; update with your deployed HTTPS URL in Settings before printing for phones.'
-                      : ''}
                   </>
                 ) : (
                   <strong style={{ color: 'var(--status-unavailable-text)' }}>
-                    Not configured — set deployed Ordering Website URL in Settings
+                    Not configured — set deployed Availability Website URL in Settings
                   </strong>
                 )}
               </div>
             </div>
-            {!hasValidOrderingUrl || (IS_DESKTOP_SHELL && isOrderingLocalhost) ? (
+            {!hasValidAvailabilityUrl || isAvailabilityLocalhost ? (
               <Link to="/settings" className="btn btn-outline btn-sm">
-                Configure Ordering URL
+                Configure Availability URL
               </Link>
             ) : null}
           </div>
 
-          {!hasValidOrderingUrl ? (
+          {!hasValidAvailabilityUrl ? (
             <div
               role="alert"
               className="card no-print"
@@ -658,12 +658,12 @@ export default function QrCodesPage() {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '1rem' }}>
                 <AlertTriangle size={18} />
-                Admin Configuration Required: Ordering Website URL
+                Admin Configuration Required: Availability Website URL
               </div>
-              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>{orderingUrlError}</p>
+              <p style={{ margin: 0, fontSize: '0.9rem', lineHeight: 1.5 }}>{availabilityUrlError}</p>
               <div style={{ fontSize: '0.82rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
                 <span>
-                  Expected example: <code>VITE_ORDERING_APP_URL=https://your-ordering-domain.vercel.app</code>
+                  Expected example: <code>VITE_AVAILABILITY_APP_URL=https://althaf-website.vercel.app</code>
                 </span>
                 <Link to="/settings" className="btn btn-outline btn-sm">
                   Open Admin Settings
@@ -682,7 +682,7 @@ export default function QrCodesPage() {
               const isNotGenerated = status === 'NOT_GENERATED';
               const isBusy = busyTable === qrRow.tableNumber;
               const hideInPrint = printingSingle !== null && printingSingle !== qrRow.tableNumber;
-              const targetUrl = isActive && hasValidOrderingUrl ? qrRow.qrValue : '';
+              const targetUrl = isActive && hasValidAvailabilityUrl ? qrRow.qrValue : '';
 
               return (
                 <article
@@ -734,9 +734,14 @@ export default function QrCodesPage() {
                     >
                       Loading Customer QR...
                     </div>
-                  ) : isActive && hasValidOrderingUrl ? (
-                    <QrCodeDisplay value={targetUrl} size={180} alt={`${formatTableLabel(qrRow.tableNumber)} Customer QR`} />
-                  ) : isActive && !hasValidOrderingUrl ? (
+                  ) : isActive && hasValidAvailabilityUrl ? (
+                    <QrCodeDisplay
+                      value={targetUrl}
+                      size={180}
+                      alt={`${formatTableLabel(qrRow.tableNumber)} Customer QR`}
+                      requirePublicUrl
+                    />
+                  ) : isActive && !hasValidAvailabilityUrl ? (
                     <div
                       style={{
                         width: 180,
@@ -756,9 +761,9 @@ export default function QrCodesPage() {
                       }}
                     >
                       <AlertTriangle size={22} />
-                      <span>Ordering URL Required</span>
+                      <span>Availability URL Required</span>
                       <span style={{ fontSize: '0.71rem', fontWeight: 400 }}>
-                        Customer QR is Active in DB; set Ordering URL in Settings.
+                        Customer QR is Active in DB; set Availability Website URL in Settings.
                       </span>
                     </div>
                   ) : (
@@ -803,7 +808,7 @@ export default function QrCodesPage() {
                   )}
 
                   <code style={{ fontSize: '0.72rem', padding: '0.24rem 0.6rem', borderRadius: 6, background: 'var(--color-ivory)', color: 'var(--color-burgundy)', wordBreak: 'break-all' }}>
-                    {targetUrl || qrRow.legacyPath || `/order?table=${qrRow.tableNumber}`}
+                    {targetUrl || `${baseAvailabilityUrl}${qrRow.legacyPath || `/?table=${qrRow.tableNumber}#availability`}`}
                   </code>
 
                   <div className="no-print" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.45rem', width: '100%', marginTop: 4 }}>
@@ -832,7 +837,7 @@ export default function QrCodesPage() {
                         onClick={() =>
                           runTableAction(
                             qrRow.tableNumber,
-                            () => toggleCustomerQrStatus(qrRow.tableNumber, false, baseOrderUrl),
+                            () => toggleCustomerQrStatus(qrRow.tableNumber, false, baseAvailabilityUrl),
                             'Failed to disable Customer QR.'
                           )
                         }
@@ -847,7 +852,7 @@ export default function QrCodesPage() {
                         onClick={() =>
                           runTableAction(
                             qrRow.tableNumber,
-                            () => toggleCustomerQrStatus(qrRow.tableNumber, true, baseOrderUrl),
+                            () => toggleCustomerQrStatus(qrRow.tableNumber, true, baseAvailabilityUrl),
                             'Failed to enable Customer QR.'
                           )
                         }
@@ -862,7 +867,7 @@ export default function QrCodesPage() {
                         onClick={() =>
                           runTableAction(
                             qrRow.tableNumber,
-                            () => generateCustomerQrCode(qrRow.tableNumber, baseOrderUrl),
+                            () => generateCustomerQrCode(qrRow.tableNumber, baseAvailabilityUrl),
                             'Failed to generate Customer QR.'
                           )
                         }
@@ -879,7 +884,7 @@ export default function QrCodesPage() {
                         onClick={() =>
                           runTableAction(
                             qrRow.tableNumber,
-                            () => generateCustomerQrCode(qrRow.tableNumber, baseOrderUrl),
+                            () => generateCustomerQrCode(qrRow.tableNumber, baseAvailabilityUrl),
                             'Failed to regenerate Customer QR.'
                           )
                         }
@@ -906,7 +911,7 @@ export default function QrCodesPage() {
                         onClick={() =>
                           runTableAction(
                             qrRow.tableNumber,
-                            () => revokeCustomerQrCode(qrRow.tableNumber, baseOrderUrl),
+                            () => revokeCustomerQrCode(qrRow.tableNumber, baseAvailabilityUrl),
                             'Failed to revoke Customer QR.'
                           )
                         }
@@ -972,6 +977,7 @@ export default function QrCodesPage() {
                 value={previewTargetUrl}
                 size={220}
                 alt={`${formatTableLabel(previewTable.tableNumber)} QR Preview`}
+                requirePublicUrl={previewTable.mode === 'CUSTOMER'}
               />
               <code style={{ fontSize: '0.76rem', color: 'var(--color-burgundy)', wordBreak: 'break-all' }}>
                 {previewTargetUrl}

@@ -8,10 +8,12 @@ import {
   emitRoleEvent,
   wasRecentlyEmittedLocally,
 } from './socketService.js';
+import { evaluateDelayAndPaymentNotifications } from './notificationService.js';
 import { syncTableStateDoc } from './tableQrService.js';
 
 let activeStream = null;
 let retryTimer = null;
+let delaySweepTimer = null;
 let retryAttempt = 0;
 let stopping = false;
 let connectionHookAttached = false;
@@ -174,10 +176,24 @@ export function initOrderChangeStream() {
   if (mongoose.connection.readyState === 1) {
     startOrderChangeStream();
   }
+
+  if (!delaySweepTimer && !process.env.VERCEL) {
+    delaySweepTimer = setInterval(() => {
+      if (stopping || mongoose.connection.readyState !== 1) return;
+      evaluateDelayAndPaymentNotifications({ force: true }).catch(() => {});
+    }, 15000);
+    if (typeof delaySweepTimer.unref === 'function') {
+      delaySweepTimer.unref();
+    }
+  }
 }
 
 export async function stopOrderChangeStream() {
   stopping = true;
+  if (delaySweepTimer) {
+    clearInterval(delaySweepTimer);
+    delaySweepTimer = null;
+  }
   if (retryTimer) {
     clearTimeout(retryTimer);
     retryTimer = null;

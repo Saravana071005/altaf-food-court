@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import {
   CHEF_VISIBLE_STATUSES,
+  deriveOrderItemStatus,
+  ITEM_STATUS,
+  ITEM_STATUS_LABELS,
   normalizeOrderStatus,
   ORDER_STATUS,
 } from '../../../../shared/constants/orderStatus.js';
@@ -217,8 +220,14 @@ export default function LiveOrdersPage() {
                     </div>
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                       {formatOrderTime(order.createdAt)} ({formatRelativeTime(order.createdAt)})
-                      {order.customerName ? (
-                        <span> • <strong style={{ color: 'var(--brand-navy)' }}>{order.customerName}</strong> ({order.customerMobile})</span>
+                      {(order.customerName || order.customerMobile) ? (
+                        <span>
+                          {' '}•{' '}
+                          <strong style={{ color: 'var(--brand-navy)' }}>
+                            {order.customerName || 'Guest'}
+                          </strong>
+                          {order.customerMobile ? ` (${order.customerMobile})` : ''}
+                        </span>
                       ) : null}
                     </div>
                   </div>
@@ -226,12 +235,30 @@ export default function LiveOrdersPage() {
                 </div>
 
                 <div style={{ background: 'var(--color-ivory)', borderRadius: 'var(--radius-sm)', padding: '0.7rem 0.85rem', display: 'flex', flexDirection: 'column', gap: '0.32rem', fontSize: '0.88rem' }}>
-                  {order.items.map((item, idx) => (
-                    <div key={`${item.productId}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{item.productName} × <strong>{item.quantity}</strong></span>
-                      <span style={{ fontWeight: 600 }}>{formatCurrency(item.lineTotal)}</span>
-                    </div>
-                  ))}
+                  {order.items.map((item, idx) => {
+                    const itemSt = deriveOrderItemStatus(item, order.orderStatus);
+                    return (
+                      <div key={`${item.itemId || item.productId || idx}-${idx}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span>
+                          {item.productName} × <strong>{item.quantity}</strong>
+                          <span
+                            className={`badge ${
+                              itemSt === ITEM_STATUS.READY
+                                ? 'badge-available'
+                                : itemSt === ITEM_STATUS.PREPARING
+                                  ? 'badge-limited'
+                                  : 'badge-silver'
+                            }`}
+                            style={{ marginLeft: 6, fontSize: '0.68rem' }}
+                          >
+                            {item.delayExceeded ? 'DELAYED • ' : ''}
+                            {ITEM_STATUS_LABELS[itemSt] || itemSt}
+                          </span>
+                        </span>
+                        <span style={{ fontWeight: 600 }}>{formatCurrency(item.lineTotal)}</span>
+                      </div>
+                    );
+                  })}
                   {order.customerNote ? (
                     <div style={{ marginTop: 4, paddingTop: 4, borderTop: '1px dashed var(--border-strong)', fontSize: '0.78rem', color: 'var(--status-limited-text)', fontWeight: 600 }}>
                       Special Instructions: {order.customerNote}

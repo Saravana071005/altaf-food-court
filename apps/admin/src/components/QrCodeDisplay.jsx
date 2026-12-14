@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { canRenderQrUrl, IS_DESKTOP_SHELL, isLocalhostUrl, isValidHttpUrl } from '../api/client';
+import { canRenderQrUrl, IS_DESKTOP_SHELL, isLocalOrPrivateUrl, isValidHttpUrl } from '../api/client';
 
 export async function generateQrDataUrl(text, width = 360) {
   return QRCode.toDataURL(text, {
@@ -15,15 +15,16 @@ export async function downloadBrandedTableQrPng({
   tableNumber,
   targetUrl,
   restaurantName = 'ALTHAF FOOD COURT',
-  subtitle = 'SCAN FOR DINE-IN MENU & ORDERING',
+  subtitle = 'SCAN FOR DINE-IN MENU & AVAILABILITY',
   caption = 'Seating Capacity: 4 Members • Dine-In Only',
   filePrefix = 'althaf-food-court-table',
+  requirePublicUrl = false,
 }) {
   if (!isValidHttpUrl(targetUrl)) {
     throw new Error('Cannot generate Table QR PNG: Target Website URL is missing or invalid.');
   }
-  if (!IS_DESKTOP_SHELL && import.meta.env.PROD && isLocalhostUrl(targetUrl)) {
-    throw new Error('Cannot download a localhost QR code in web production. Set your deployed HTTPS domain first.');
+  if ((requirePublicUrl || (!IS_DESKTOP_SHELL && import.meta.env.PROD)) && isLocalOrPrivateUrl(targetUrl)) {
+    throw new Error('Cannot download a localhost or private-IP QR code. Configure your deployed HTTPS domain first.');
   }
 
   const qrDataUrl = await generateQrDataUrl(targetUrl, 440);
@@ -80,11 +81,11 @@ export async function downloadBrandedTableQrPng({
   link.click();
 }
 
-export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code' }) {
+export default function QrCodeDisplay({ value, size = 180, alt = 'QR Code', requirePublicUrl = false }) {
   const [dataUrl, setDataUrl] = useState('');
   const rawValue = String(value || '').trim();
   const isUpiUri = /^upi:\/\/pay\?/i.test(rawValue);
-  const invalidOrBlocked = !rawValue || (!isUpiUri && !canRenderQrUrl(rawValue));
+  const invalidOrBlocked = !rawValue || (!isUpiUri && !canRenderQrUrl(rawValue, { requirePublic: requirePublicUrl }));
 
   useEffect(() => {
     let active = true;

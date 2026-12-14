@@ -53,9 +53,23 @@ const settingSchema = new mongoose.Schema(
       type: String,
       default: 'http://localhost:5173',
     },
+    availabilityAppUrl: {
+      type: String,
+      default: 'https://althaf-website.vercel.app',
+    },
     waiterAppUrl: {
       type: String,
       default: 'http://localhost:5176',
+    },
+    timezone: {
+      type: String,
+      default: 'Asia/Kolkata',
+    },
+    servingDelayThresholdMinutes: {
+      type: Number,
+      default: 8,
+      min: 1,
+      max: 120,
     },
   },
   { timestamps: true }

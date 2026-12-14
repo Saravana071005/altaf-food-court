@@ -150,6 +150,7 @@ export function AdminProvider({ children }) {
     totalUsage: 0,
     totalDiscountGiven: 0,
   });
+  const [notifications, setNotifications] = useState([]);
   const [toasts, setToasts] = useState([]);
   const ordersPollInFlightRef = useRef(false);
   const orderMutationEpochRef = useRef(0);
@@ -210,6 +211,7 @@ export function AdminProvider({ children }) {
         coupData,
         chefsList,
         waitersList,
+        notifData,
       ] = await Promise.all([
         apiRequest('/api/products?includeHidden=true'),
         apiRequest('/api/categories'),
@@ -222,12 +224,16 @@ export function AdminProvider({ children }) {
         apiRequest('/api/coupons').catch(() => null),
         apiRequest('/api/auth/chefs'),
         apiRequest('/api/auth/waiters'),
+        apiRequest('/api/notifications').catch(() => null),
       ]);
       setProducts(prods);
       setCategories(cats);
       setOrders((prev) => mergeOrdersSnapshot(prev, ords));
       setTables(tbls);
       if (monitoringData) setTableMonitoring(monitoringData);
+      if (Array.isArray(notifData?.notifications)) {
+        setNotifications(notifData.notifications);
+      }
       setSettings(sett);
       setHealth(hlth);
       if (Array.isArray(chefsList)) setChefAccounts(chefsList);
@@ -355,7 +361,7 @@ export function AdminProvider({ children }) {
       socket.on('kitchen:order:updated', handleKitchenOrderUpdated);
       socket.on('kitchen:order:removed', handleKitchenOrderRemoved);
 
-      const kitchenTimer = window.setInterval(pollKitchen, 4000);
+      const kitchenTimer = window.setInterval(pollKitchen, 3000);
 
       return () => {
         mounted = false;
@@ -396,10 +402,11 @@ export function AdminProvider({ children }) {
       ordersPollInFlightRef.current = true;
       const startEpoch = orderMutationEpochRef.current;
       try {
-        const [ords, tbls, mon] = await Promise.all([
+        const [ords, tbls, mon, notifData] = await Promise.all([
           apiRequest('/api/orders'),
           apiRequest('/api/tables'),
           apiRequest('/api/tables/monitoring').catch(() => null),
+          apiRequest('/api/notifications').catch(() => null),
         ]);
         if (!mounted) return;
         setOrders((prev) =>
@@ -409,6 +416,9 @@ export function AdminProvider({ children }) {
         );
         setTables(tbls);
         if (mon) setTableMonitoring(mon);
+        if (Array.isArray(notifData?.notifications)) {
+          setNotifications(notifData.notifications);
+        }
         setLastSyncedAt(new Date().toISOString());
       } catch {
         // retain current state cleanly
@@ -535,6 +545,34 @@ export function AdminProvider({ children }) {
       }
     };
 
+    const handleNotificationCreated = (payload) => {
+      if (!mounted) return;
+      const n = payload?.notification;
+      if (n?._id) {
+        setNotifications((prev) => {
+          if (prev.some((x) => x._id === n._id)) {
+            return prev.map((x) => (x._id === n._id ? n : x));
+          }
+          return [n, ...prev];
+        });
+        showToast(n.message || n.title, n.type === 'FOOD_SERVING_DELAY' ? 'error' : 'info');
+      }
+      reloadOrdersAndTables();
+    };
+
+    const handleNotificationUpdated = (payload) => {
+      if (!mounted) return;
+      const n = payload?.notification;
+      if (n?._id) {
+        setNotifications((prev) => {
+          if (n.status !== 'ACTIVE') {
+            return prev.filter((x) => x._id !== n._id);
+          }
+          return prev.map((x) => (x._id === n._id ? n : x));
+        });
+      }
+    };
+
     socket.on('connect', handleSocketConnect);
     socket.on('disconnect', handleSocketDisconnect);
     socket.on('connect_error', handleSocketDisconnect);
@@ -545,6 +583,8 @@ export function AdminProvider({ children }) {
     socket.on('order:created', handleOrderCreated);
     socket.on('order_updated', handleOrderUpdated);
     socket.on('order:updated', handleOrderUpdated);
+    socket.on('notification:created', handleNotificationCreated);
+    socket.on('notification:updated', handleNotificationUpdated);
     socket.on('table:updated', reloadTables);
     socket.on('table:monitoring:updated', reloadTables);
     socket.on('table:qr:updated', reloadTables);
@@ -567,7 +607,7 @@ export function AdminProvider({ children }) {
       if (tickCount % 4 === 0) {
         reloadProducts();
       }
-    }, 4000);
+    }, 3000);
 
     return () => {
       mounted = false;
@@ -581,6 +621,8 @@ export function AdminProvider({ children }) {
       socket.off('order:created', handleOrderCreated);
       socket.off('order_updated', handleOrderUpdated);
       socket.off('order:updated', handleOrderUpdated);
+      socket.off('notification:created', handleNotificationCreated);
+      socket.off('notification:updated', handleNotificationUpdated);
       socket.off('table:updated', reloadTables);
       socket.off('table:monitoring:updated', reloadTables);
       socket.off('table:qr:updated', reloadTables);
@@ -648,6 +690,7 @@ export function AdminProvider({ children }) {
       repeatCustomers: 0,
     });
     setCoupons([]);
+    setNotifications([]);
     setCouponSummary({
       totalCoupons: 0,
       activeCoupons: 0,
@@ -812,6 +855,72 @@ export function AdminProvider({ children }) {
     [showToast]
   );
 
+  // Per-Item Kitchen Status Update (PENDING -> PREPARING -> READY)
+  const updateKitchenOrderItemStatus = useCallback(
+    async (orderId, itemId, status) => {
+      const res = await apiRequest(
+        `/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/kitchen-status`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ status }),
+        }
+      );
+      orderMutationEpochRef.current += 1;
+      const normalized = normalizeIncomingOrder(res?.order);
+      if (normalized?._id) {
+        setOrders((prev) => upsertSingleOrder(prev, normalized));
+      }
+      if (res?.item) {
+        showToast(`${res.item.productName} marked ${res.item.itemStatus}.`, 'success');
+      }
+      return res;
+    },
+    [showToast]
+  );
+
+  // Admin Item-level Serve Override
+  const markOrderItemServed = useCallback(
+    async (orderId, itemId, quantity = null) => {
+      const res = await apiRequest(
+        `/api/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/serve`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(quantity !== null ? { quantity } : {}),
+        }
+      );
+      orderMutationEpochRef.current += 1;
+      const normalized = normalizeIncomingOrder(res?.order);
+      if (normalized?._id) {
+        setOrders((prev) => upsertSingleOrder(prev, normalized));
+      }
+      if (res?.item) {
+        showToast(
+          `${res.item.productName} served (${res.item.servedQuantity}/${res.item.quantity}).`,
+          'success'
+        );
+      }
+      apiRequest('/api/tables').then(setTables).catch(() => {});
+      apiRequest('/api/notifications')
+        .then((nd) => {
+          if (Array.isArray(nd?.notifications)) setNotifications(nd.notifications);
+        })
+        .catch(() => {});
+      return res;
+    },
+    [showToast]
+  );
+
+  const acknowledgeNotification = useCallback(async (notificationId) => {
+    const updated = await apiRequest(
+      `/api/notifications/${encodeURIComponent(notificationId)}/acknowledge`,
+      { method: 'PATCH' }
+    );
+    setNotifications((prev) =>
+      prev.map((n) => (String(n._id) === String(notificationId) ? { ...n, ...updated } : n))
+    );
+    return updated;
+  }, []);
+
   const markOrderPaid = useCallback(
     async (idOrCode) => {
       const updated = await apiRequest(`/api/billing/${encodeURIComponent(idOrCode)}/payment`, {
@@ -821,6 +930,11 @@ export function AdminProvider({ children }) {
       const normalized = normalizeIncomingOrder(updated);
       setOrders((prev) => upsertSingleOrder(prev, normalized));
       apiRequest('/api/tables').then(setTables).catch(() => {});
+      apiRequest('/api/notifications')
+        .then((nd) => {
+          if (Array.isArray(nd?.notifications)) setNotifications(nd.notifications);
+        })
+        .catch(() => {});
       showToast(
         `Payment confirmed for ${normalized.orderCode} (${normalized.orderStatus}).`,
         'success'
@@ -1138,20 +1252,20 @@ export function AdminProvider({ children }) {
     [loadWaiterQrCodes, showToast]
   );
 
-  const loadCustomerQrCodes = useCallback(async (orderingBaseUrl = '') => {
-    const query = orderingBaseUrl ? `?orderingBaseUrl=${encodeURIComponent(orderingBaseUrl)}` : '';
+  const loadCustomerQrCodes = useCallback(async (availabilityBaseUrl = '') => {
+    const query = availabilityBaseUrl ? `?availabilityBaseUrl=${encodeURIComponent(availabilityBaseUrl)}` : '';
     const data = await apiRequest(`/api/tables/customer-qr${query}`);
     setCustomerQrCodes(data.qrCodes || []);
     return data;
   }, []);
 
   const generateCustomerQrCode = useCallback(
-    async (tableNumber, orderingBaseUrl = '') => {
+    async (tableNumber, availabilityBaseUrl = '') => {
       const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/generate`, {
         method: 'POST',
-        body: JSON.stringify({ orderingBaseUrl }),
+        body: JSON.stringify({ availabilityBaseUrl }),
       });
-      await loadCustomerQrCodes(orderingBaseUrl);
+      await loadCustomerQrCodes(availabilityBaseUrl);
       showToast(`Generated Customer QR v${data.version} for Table 0${tableNumber}.`, 'success');
       return data;
     },
@@ -1159,12 +1273,12 @@ export function AdminProvider({ children }) {
   );
 
   const toggleCustomerQrStatus = useCallback(
-    async (tableNumber, isActive, orderingBaseUrl = '') => {
+    async (tableNumber, isActive, availabilityBaseUrl = '') => {
       const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/status`, {
         method: 'PATCH',
         body: JSON.stringify({ isActive: Boolean(isActive) }),
       });
-      await loadCustomerQrCodes(orderingBaseUrl);
+      await loadCustomerQrCodes(availabilityBaseUrl);
       showToast(
         `Customer QR for Table 0${tableNumber} ${isActive ? 'enabled' : 'disabled'}.`,
         isActive ? 'success' : 'info'
@@ -1175,11 +1289,11 @@ export function AdminProvider({ children }) {
   );
 
   const revokeCustomerQrCode = useCallback(
-    async (tableNumber, orderingBaseUrl = '') => {
+    async (tableNumber, availabilityBaseUrl = '') => {
       const data = await apiRequest(`/api/tables/${tableNumber}/customer-qr/revoke`, {
         method: 'POST',
       });
-      await loadCustomerQrCodes(orderingBaseUrl);
+      await loadCustomerQrCodes(availabilityBaseUrl);
       showToast(`Revoked Customer QR for Table 0${tableNumber}.`, 'info');
       return data;
     },
@@ -1244,6 +1358,8 @@ export function AdminProvider({ children }) {
       customerPagination,
       coupons,
       couponSummary,
+      notifications,
+      activeNotifications: notifications.filter((n) => n.status === 'ACTIVE'),
       toasts,
       dismissToast,
       showToast,
@@ -1263,6 +1379,9 @@ export function AdminProvider({ children }) {
       deleteCategory,
       updateOrderStatus,
       updateKitchenOrderStatus,
+      updateKitchenOrderItemStatus,
+      markOrderItemServed,
+      acknowledgeNotification,
       markOrderPaid,
       setTableOccupancy,
       saveSettings,
@@ -1320,6 +1439,7 @@ export function AdminProvider({ children }) {
       customerPagination,
       coupons,
       couponSummary,
+      notifications,
       toasts,
       dismissToast,
       showToast,
@@ -1339,6 +1459,9 @@ export function AdminProvider({ children }) {
       deleteCategory,
       updateOrderStatus,
       updateKitchenOrderStatus,
+      updateKitchenOrderItemStatus,
+      markOrderItemServed,
+      acknowledgeNotification,
       markOrderPaid,
       setTableOccupancy,
       saveSettings,

@@ -5,6 +5,8 @@ import {
   getOrderById,
   listKitchenOrders,
   listOrders,
+  markOrderItemServedByAdmin,
+  updateKitchenOrderItemStatus,
   updateKitchenOrderStatus,
   updateOrderStatus,
   validateDiningTableQr,
@@ -26,10 +28,12 @@ router.post('/:id/cancel', cancelOrderByCustomer);
 // Chef + Admin kitchen queue strictly filtered to ACCEPTED | PREPARING | READY
 router.get('/kitchen', requireAuth, requireKitchenRole, listKitchenOrders);
 router.patch('/:id/kitchen-status', requireAuth, requireKitchenRole, updateKitchenOrderStatus);
+router.patch('/:id/items/:itemId/kitchen-status', requireAuth, requireKitchenRole, updateKitchenOrderItemStatus);
 
 // Full order listing and full Admin transitions strictly locked to ADMIN only
 router.get('/', requireAuth, requireAdminOnly, listOrders);
 router.patch('/:id/status', requireAuth, requireAdminOnly, updateOrderStatus);
+router.patch('/:id/items/:itemId/serve', requireAuth, requireAdminOnly, markOrderItemServedByAdmin);
 
 // Public confirmation lookup for customer tracking (placed after specific routes like /kitchen)
 router.get('/:id', getOrderById);

@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCheck, ChefHat, Clock, Flame, CheckCircle2 } from 'lucide-react';
 import {
   CHEF_VISIBLE_STATUSES,
+  deriveOrderItemStatus,
+  ITEM_STATUS,
+  ITEM_STATUS_LABELS,
   normalizeOrderStatus,
   ORDER_STATUS,
 } from '../../../../shared/constants/orderStatus.js';
@@ -14,18 +17,32 @@ import EmptyState from '../components/EmptyState';
 import { OrderStatusBadge } from '../components/StatusBadges';
 import { useAdmin } from '../context/AdminContext';
 
+function formatElapsedShort(isoString, nowMs) {
+  const ms = Date.parse(isoString || 0);
+  if (!Number.isFinite(ms)) return '';
+  const totalSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
+
 export default function KitchenDashboardPage() {
   const {
     orders,
-    isAdmin,
     updateKitchenOrderStatus,
-    updateOrderStatus,
+    updateKitchenOrderItemStatus,
     showToast,
   } = useAdmin();
   const [queueView, setQueueView] = useState('all');
-  const [busyOrderId, setBusyOrderId] = useState('');
+  const [busyKey, setBusyKey] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Chef sees ONLY Admin-accepted orders in ACCEPTED, PREPARING, or READY
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Chef sees ONLY accepted/active kitchen orders (ACCEPTED, PREPARING, READY)
   const kitchenOrders = useMemo(
     () =>
       orders
@@ -69,27 +86,29 @@ export default function KitchenDashboardPage() {
     });
   }, [kitchenOrders, queueView]);
 
-  const handleKitchenTransition = async (orderId, nextStatus) => {
-    if (busyOrderId === orderId) return;
-    setBusyOrderId(orderId);
+  const handleItemTransition = async (orderId, itemId, nextItemStatus) => {
+    const key = `${orderId}:${itemId}:${nextItemStatus}`;
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      await updateKitchenOrderItemStatus(orderId, itemId, nextItemStatus);
+    } catch (err) {
+      showToast(err.message || 'Unable to update item status.', 'error');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const handleOrderTransition = async (orderId, nextStatus) => {
+    const key = `${orderId}:ALL:${nextStatus}`;
+    if (busyKey) return;
+    setBusyKey(key);
     try {
       await updateKitchenOrderStatus(orderId, nextStatus);
     } catch (err) {
       showToast(err.message || 'Unable to update kitchen order status.', 'error');
     } finally {
-      setBusyOrderId('');
-    }
-  };
-
-  const handleAdminComplete = async (orderId) => {
-    if (!isAdmin || busyOrderId === orderId) return;
-    setBusyOrderId(orderId);
-    try {
-      await updateOrderStatus(orderId, ORDER_STATUS.SERVED);
-    } catch (err) {
-      showToast(err.message || 'Unable to mark order completed.', 'error');
-    } finally {
-      setBusyOrderId('');
+      setBusyKey('');
     }
   };
 
@@ -149,7 +168,7 @@ export default function KitchenDashboardPage() {
         <EmptyState
           icon={ChefHat}
           title="No Active Kitchen Orders"
-          description="Only orders accepted by Admin (ACCEPTED, PREPARING, READY) appear here automatically."
+          description="Accepted orders appear here automatically. Mark each food item Preparing and Ready — Waiters receive Ready items directly."
         />
       ) : (
         <div className="kitchen-grid">
@@ -157,7 +176,13 @@ export default function KitchenDashboardPage() {
             const isAccepted = order.orderStatus === ORDER_STATUS.ACCEPTED;
             const isPreparing = order.orderStatus === ORDER_STATUS.PREPARING;
             const isReady = order.orderStatus === ORDER_STATUS.READY;
-            const isBusy = busyOrderId === order._id;
+
+            const hasPendingItems = (order.items || []).some(
+              (it) => deriveOrderItemStatus(it, order.orderStatus) === ITEM_STATUS.PENDING
+            );
+            const hasPreparingItems = (order.items || []).some(
+              (it) => deriveOrderItemStatus(it, order.orderStatus) === ITEM_STATUS.PREPARING
+            );
 
             return (
               <article
@@ -185,6 +210,7 @@ export default function KitchenDashboardPage() {
                       }}
                     >
                       ORDER {order.orderCode}
+                      {order.assignedWaiterName ? ` • ${order.assignedWaiterName}` : ''}
                     </div>
                     <h2 style={{ margin: 0, fontFamily: 'var(--font-heading)', fontSize: '1.38rem', color: '#FFFFFF' }}>
                       {formatTableNoBadge(order.tableNumber, order.orderType)}
@@ -199,17 +225,120 @@ export default function KitchenDashboardPage() {
                   </div>
                 </header>
 
-                <div className="kitchen-order-block" style={{ display: 'flex', flexDirection: 'column', flex: 1 }}>
-                  <ul className="kitchen-items-list" style={{ marginTop: 0 }}>
-                    {order.items.map((item, idx) => (
-                      <li key={`${item.productId}-${idx}`}>
-                        <span>{item.productName}</span>
-                        <span style={{ color: 'var(--brand-navy)', fontWeight: 800 }}>
-                          Qty {item.quantity}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                <div className="kitchen-order-block" style={{ display: 'flex', flexDirection: 'column', flex: 1, gap: '0.65rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                    {(order.items || []).map((item, idx) => {
+                      const itemId = item.itemId || item.productId || `idx-${idx}`;
+                      const st = deriveOrderItemStatus(item, order.orderStatus);
+                      const isItemPending = st === ITEM_STATUS.PENDING;
+                      const isItemPreparing = st === ITEM_STATUS.PREPARING;
+                      const isItemReady = st === ITEM_STATUS.READY;
+                      const isItemServed = st === ITEM_STATUS.SERVED;
+
+                      return (
+                        <div
+                          key={`${itemId}-${idx}`}
+                          style={{
+                            padding: '0.6rem 0.72rem',
+                            borderRadius: 'var(--radius-sm)',
+                            background: isItemReady
+                              ? '#f0fdf4'
+                              : isItemPreparing
+                                ? '#fffbeb'
+                                : isItemServed
+                                  ? '#f8fafc'
+                                  : '#FFFFFF',
+                            border: `1px solid ${
+                              isItemReady ? '#86efac' : isItemPreparing ? '#fde68a' : 'var(--border-default)'
+                            }`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <div style={{ fontWeight: 700, color: 'var(--brand-navy)', fontSize: '0.94rem' }}>
+                              {item.productName}{' '}
+                              <span style={{ fontWeight: 800 }}>× {item.quantity}</span>
+                            </div>
+                            <span
+                              className={`badge ${
+                                isItemReady
+                                  ? 'badge-available'
+                                  : isItemPreparing
+                                    ? 'badge-limited'
+                                    : 'badge-silver'
+                              }`}
+                              style={{ fontSize: '0.7rem' }}
+                            >
+                              {ITEM_STATUS_LABELS[st] || st}
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                              {isItemPreparing && item.preparingAt
+                                ? `Preparing: ${formatElapsedShort(item.preparingAt, nowMs)}`
+                                : isItemReady && item.kitchenReadyAt
+                                  ? `Ready at ${formatOrderTime(item.kitchenReadyAt)} (Wait ${formatElapsedShort(item.kitchenReadyAt, nowMs)})`
+                                  : isItemServed && item.servedAt
+                                    ? `Served by Waiter at ${formatOrderTime(item.servedAt)}`
+                                    : 'Waiting in queue'}
+                            </span>
+
+                            <div style={{ display: 'flex', gap: '0.35rem' }}>
+                              {isItemPending ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() =>
+                                    handleItemTransition(order._id, itemId, ITEM_STATUS.PREPARING)
+                                  }
+                                >
+                                  <Flame size={13} />
+                                  {busyKey === `${order._id}:${itemId}:${ITEM_STATUS.PREPARING}`
+                                    ? 'Updating...'
+                                    : 'Start Preparing'}
+                                </button>
+                              ) : null}
+
+                              {isItemPending || isItemPreparing ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-success btn-sm"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() =>
+                                    handleItemTransition(order._id, itemId, ITEM_STATUS.READY)
+                                  }
+                                >
+                                  <CheckCircle2 size={13} />
+                                  {busyKey === `${order._id}:${itemId}:${ITEM_STATUS.READY}`
+                                    ? 'Updating...'
+                                    : 'Mark Ready'}
+                                </button>
+                              ) : null}
+
+                              {isItemReady ? (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    fontSize: '0.75rem',
+                                    fontWeight: 700,
+                                    color: '#15803d',
+                                  }}
+                                >
+                                  <CheckCheck size={14} /> Visible to Waiter
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
 
                   {order.customerNote ? (
                     <div
@@ -221,70 +350,38 @@ export default function KitchenDashboardPage() {
                         color: 'var(--status-limited-text)',
                         fontSize: '0.84rem',
                         fontWeight: 600,
-                        marginBottom: '0.75rem',
                       }}
                     >
                       Special Instructions: {order.customerNote}
                     </div>
                   ) : null}
 
-                  <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                    {isAccepted ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ width: '100%' }}
-                        disabled={isBusy}
-                        onClick={() => handleKitchenTransition(order._id, ORDER_STATUS.PREPARING)}
-                      >
-                        <Flame size={16} /> {isBusy ? 'Updating...' : 'Start Preparing'}
-                      </button>
-                    ) : null}
-
-                    {isPreparing ? (
-                      <button
-                        type="button"
-                        className="btn btn-success"
-                        style={{ width: '100%' }}
-                        disabled={isBusy}
-                        onClick={() => handleKitchenTransition(order._id, ORDER_STATUS.READY)}
-                      >
-                        <CheckCircle2 size={16} /> {isBusy ? 'Updating...' : 'Mark Ready'}
-                      </button>
-                    ) : null}
-
-                    {isReady ? (
-                      <>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: 6,
-                            padding: '0.5rem 0.75rem',
-                            borderRadius: 'var(--radius-sm)',
-                            background: 'var(--status-available-bg)',
-                            color: 'var(--status-available-text)',
-                            fontWeight: 700,
-                            fontSize: '0.84rem',
-                          }}
+                  {(hasPendingItems || hasPreparingItems) && (order.items || []).length > 1 ? (
+                    <div style={{ marginTop: 'auto', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', paddingTop: '0.25rem' }}>
+                      {isAccepted ? (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={Boolean(busyKey)}
+                          onClick={() => handleOrderTransition(order._id, ORDER_STATUS.PREPARING)}
                         >
-                          <CheckCheck size={16} /> READY TO SERVE
-                        </div>
-                        {isAdmin ? (
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm"
-                            style={{ width: '100%' }}
-                            disabled={isBusy}
-                            onClick={() => handleAdminComplete(order._id)}
-                          >
-                            Mark Completed / Served
-                          </button>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </div>
+                          <Flame size={14} /> Start All Items
+                        </button>
+                      ) : null}
+                      {isPreparing && hasPreparingItems ? (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ flex: 1 }}
+                          disabled={Boolean(busyKey)}
+                          onClick={() => handleOrderTransition(order._id, ORDER_STATUS.READY)}
+                        >
+                          <CheckCircle2 size={14} /> Mark Remaining Ready
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </article>
             );

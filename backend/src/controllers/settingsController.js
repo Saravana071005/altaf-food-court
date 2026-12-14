@@ -3,7 +3,9 @@ import { Setting } from '../models/Setting.js';
 import { recordAuditLog } from '../services/auditService.js';
 import { deleteCloudinaryAsset, uploadImageBuffer } from '../services/cloudinaryService.js';
 import { emitRealtimeEvent } from '../services/socketService.js';
-import { asyncHandler, sendSuccess } from '../utils/apiResponse.js';
+import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
+import { resolveValidTimezone } from '../utils/businessDate.js';
+import { isLocalOrPrivateUrl, isValidPublicHttpUrl } from '../utils/publicUrl.js';
 
 function formatSettings(doc) {
   return {
@@ -20,7 +22,10 @@ function formatSettings(doc) {
     upiQrImageUrl: doc.upiQrImageUrl || '',
     upiQrPublicId: doc.upiQrPublicId || '',
     orderingAppUrl: doc.orderingAppUrl || '',
+    availabilityAppUrl: doc.availabilityAppUrl || 'https://althaf-website.vercel.app',
     waiterAppUrl: doc.waiterAppUrl || '',
+    timezone: resolveValidTimezone(doc.timezone),
+    servingDelayThresholdMinutes: Number(doc.servingDelayThresholdMinutes || 8),
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -69,8 +74,37 @@ export const updateSettings = asyncHandler(async (req, res) => {
   if (req.body?.orderingAppUrl !== undefined) {
     current.orderingAppUrl = String(req.body.orderingAppUrl).trim();
   }
+  if (req.body?.availabilityAppUrl !== undefined) {
+    const nextAvailUrl = String(req.body.availabilityAppUrl).trim().replace(/\/+$/, '');
+    if (nextAvailUrl) {
+      if (isLocalOrPrivateUrl(nextAvailUrl) || !isValidPublicHttpUrl(nextAvailUrl)) {
+        return sendError(
+          res,
+          'Customer Availability Website URL must be a deployed public https:// domain and cannot use localhost, 127.0.0.1, or a private local IP.',
+          400
+        );
+      }
+      current.availabilityAppUrl = nextAvailUrl;
+    } else {
+      current.availabilityAppUrl = 'https://althaf-website.vercel.app';
+    }
+  }
   if (req.body?.waiterAppUrl !== undefined) {
     current.waiterAppUrl = String(req.body.waiterAppUrl).trim();
+  }
+  if (req.body?.timezone !== undefined) {
+    current.timezone = resolveValidTimezone(req.body.timezone);
+  }
+  if (req.body?.servingDelayThresholdMinutes !== undefined) {
+    const mins = Number(req.body.servingDelayThresholdMinutes);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 120) {
+      return sendError(
+        res,
+        'Food serving delay threshold must be between 1 and 120 minutes.',
+        400
+      );
+    }
+    current.servingDelayThresholdMinutes = Math.round(mins);
   }
 
   if (req.body?.clearUpiQr === 'true' || req.body?.clearUpiQr === true) {

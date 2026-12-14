@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { AlertTriangle, RefreshCw, Search, Utensils, X } from 'lucide-react';
 import { AVAILABILITY } from '../../../../shared/constants/availability.js';
-import { formatCurrency, resolveImageUrl } from '../../../../shared/utils/formatters.js';
-import { API_BASE_URL } from '../api/client';
+import { formatCurrency, formatTableLabel, resolveImageUrl } from '../../../../shared/utils/formatters.js';
+import { API_BASE_URL, validateCustomerTableQr } from '../api/client';
 import { SECTION_IDS } from '../config/site';
 import { useAvailability } from '../context/AvailabilityContext';
 import { getCategory, getDisplayPrice, isOutOfStock } from '../lib/menu';
@@ -51,6 +52,70 @@ export default function FoodAvailabilitySection({
   };
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedProduct, setSelectedProduct] = useState(null);
+  const [searchParams] = useSearchParams();
+
+  const rawTableParam = searchParams.get('table');
+  const rawCtParam = searchParams.get('ct');
+  const rawStaffTokenParam = searchParams.get('t') || searchParams.get('token');
+  const parsedTableNum = Number(rawTableParam);
+  const hasValidTableQuery =
+    Number.isInteger(parsedTableNum) && parsedTableNum >= 1 && parsedTableNum <= 6;
+  const hasQrQuery = Boolean(rawTableParam || rawCtParam || rawStaffTokenParam);
+
+  const [tableQrState, setTableQrState] = useState({
+    tableNumber: hasValidTableQuery ? parsedTableNum : null,
+    status: 'IDLE', // 'IDLE' | 'ACTIVE' | 'WARNING'
+    message: '',
+  });
+
+  useEffect(() => {
+    if (!hasQrQuery) {
+      setTableQrState({ tableNumber: null, status: 'IDLE', message: '' });
+      return undefined;
+    }
+
+    let cancelled = false;
+    setTableQrState((prev) => ({
+      tableNumber: hasValidTableQuery ? parsedTableNum : prev.tableNumber,
+      status: hasValidTableQuery ? 'ACTIVE' : 'IDLE',
+      message: '',
+    }));
+
+    validateCustomerTableQr({
+      table: hasValidTableQuery ? parsedTableNum : rawTableParam,
+      ct: rawCtParam || '',
+      t: rawStaffTokenParam || '',
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const validatedTable = Number(res?.tableNumber || parsedTableNum || 0);
+        setTableQrState({
+          tableNumber:
+            Number.isInteger(validatedTable) && validatedTable >= 1 && validatedTable <= 6
+              ? validatedTable
+              : null,
+          status: 'ACTIVE',
+          message: '',
+        });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        // Only surface an inactive-QR notice on explicit server rejections (400/403/404)
+        if (err?.status === 400 || err?.status === 403 || err?.status === 404) {
+          setTableQrState({
+            tableNumber: hasValidTableQuery ? parsedTableNum : null,
+            status: 'WARNING',
+            message:
+              err.message ||
+              'This dining table QR code is inactive or replaced. Browse our live menu below.',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasQrQuery, hasValidTableQuery, parsedTableNum, rawTableParam, rawCtParam, rawStaffTokenParam]);
 
   useEffect(() => {
     if (!selectedProduct) return undefined;
@@ -99,6 +164,7 @@ export default function FoodAvailabilitySection({
   };
 
   const inStockCount = (summary.available || 0) + (summary.limited || 0);
+  const outOfStockCount = (summary.unavailable || 0) + (summary.outOfStock || 0);
 
   return (
     <section
@@ -119,6 +185,14 @@ export default function FoodAvailabilitySection({
             <p className="section-subcopy">
               Check real-time dish availability updated directly by our kitchen &amp; Admin panel before you dine in.
             </p>
+            {tableQrState.status === 'ACTIVE' && tableQrState.tableNumber ? (
+              <div className="table-qr-pill" role="status">
+                <Utensils size={14} aria-hidden="true" />
+                <span>
+                  Dining Digital Menu • <strong>{formatTableLabel(tableQrState.tableNumber)}</strong>
+                </span>
+              </div>
+            ) : null}
           </div>
 
           {status === 'ready' ? (
@@ -133,7 +207,7 @@ export default function FoodAvailabilitySection({
               </div>
               <div>
                 <dt>Not Available</dt>
-                <dd>{summary.unavailable || 0}</dd>
+                <dd>{outOfStockCount}</dd>
               </div>
             </dl>
           ) : null}
@@ -204,6 +278,12 @@ export default function FoodAvailabilitySection({
         </div>
 
         <div className="site-container menu-section__body">
+          {tableQrState.status === 'WARNING' && tableQrState.message ? (
+            <div className="notice notice--warn" role="alert">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>{tableQrState.message}</span>
+            </div>
+          ) : null}
           {error && status === 'ready' ? (
             <div className="notice notice--warn" role="status">
               Couldn&apos;t refresh just now — showing last synced kitchen availability

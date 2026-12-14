@@ -18,6 +18,33 @@ export async function fetchAvailabilityPayload() {
   return payload.data;
 }
 
+export async function validateCustomerTableQr({ table = null, ct = '', t = '' } = {}) {
+  const params = new URLSearchParams();
+  if (table !== null && table !== undefined && table !== '') {
+    params.set('table', String(table));
+  }
+  if (ct) {
+    params.set('ct', String(ct));
+  }
+  if (t && !ct) {
+    params.set('t', String(t));
+  }
+  const response = await fetch(`${API_BASE_URL}/api/orders/dining-qr/validate?${params.toString()}`);
+  const payload = await response.json().catch(() => ({
+    ok: false,
+    message: `Server returned status ${response.status}`,
+  }));
+
+  if (!response.ok || payload.ok === false) {
+    const err = new Error(payload.message || `QR validation failed (${response.status})`);
+    err.status = response.status;
+    err.qrStatus = payload.details?.qrStatus || 'INVALID';
+    throw err;
+  }
+
+  return payload.data;
+}
+
 export function createRealtimeSocket() {
   return io(API_BASE_URL, {
     transports: ['websocket', 'polling'],

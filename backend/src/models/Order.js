@@ -1,9 +1,19 @@
 import mongoose from 'mongoose';
-import { ORDER_STATUS, ORDER_STATUS_LIST } from '../constants/orderStatus.js';
+import {
+  ITEM_STATUS,
+  ITEM_STATUS_LIST,
+  ORDER_STATUS,
+  ORDER_STATUS_LIST,
+} from '../constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../constants/payment.js';
 
 const orderItemSnapshotSchema = new mongoose.Schema(
   {
+    itemId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     product: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Product',
@@ -69,6 +79,66 @@ const orderItemSnapshotSchema = new mongoose.Schema(
       default: null,
       min: 0,
     },
+    itemStatus: {
+      type: String,
+      enum: ITEM_STATUS_LIST,
+      default: ITEM_STATUS.PENDING,
+    },
+    servedQuantity: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    preparingAt: {
+      type: Date,
+      default: null,
+    },
+    preparingBy: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    kitchenReadyAt: {
+      type: Date,
+      default: null,
+    },
+    readyBy: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    servedAt: {
+      type: Date,
+      default: null,
+    },
+    servedByWaiterId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    servedByWaiterName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    delayAlertTriggeredAt: {
+      type: Date,
+      default: null,
+    },
+    delayExceeded: {
+      type: Boolean,
+      default: false,
+    },
+    delayDurationMs: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    prepToServeDurationMs: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
   },
   { _id: false }
 );
@@ -95,6 +165,18 @@ const orderSchema = new mongoose.Schema(
       max: 6,
       default: null,
     },
+    tableSessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TableAssignment',
+      default: null,
+      index: true,
+    },
+    businessDate: {
+      type: String,
+      default: '',
+      trim: true,
+      index: true,
+    },
     customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Customer',
@@ -103,13 +185,13 @@ const orderSchema = new mongoose.Schema(
     },
     customerName: {
       type: String,
-      default: '',
+      default: null,
       trim: true,
       maxlength: 80,
     },
     customerMobile: {
       type: String,
-      default: '',
+      default: null,
       trim: true,
       index: true,
     },
@@ -272,8 +354,39 @@ const orderSchema = new mongoose.Schema(
     },
     cancelledBy: {
       type: String,
-      enum: ['', 'CUSTOMER', 'ADMIN'],
+      enum: ['', 'CUSTOMER', 'ADMIN', 'WAITER'],
       default: '',
+    },
+    cancelledReason: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 200,
+    },
+    cancelledByWaiterId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    cancelledByWaiterName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    sessionClosedAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    closedByRole: {
+      type: String,
+      enum: ['', 'WAITER', 'ADMIN'],
+      default: '',
+    },
+    closedByWaiterId: {
+      type: String,
+      default: '',
+      trim: true,
     },
     submittedByRole: {
       type: String,
@@ -304,6 +417,10 @@ const orderSchema = new mongoose.Schema(
       type: String,
       default: '',
       trim: true,
+    },
+    paymentPendingNotifiedAt: {
+      type: Date,
+      default: null,
     },
     clientRequestId: {
       type: String,

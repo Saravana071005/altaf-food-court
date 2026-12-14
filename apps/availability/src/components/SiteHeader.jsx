@@ -5,7 +5,7 @@ import { NAV_LINKS, SECTION_IDS, SITE } from '../config/site';
 import { scrollToSection } from '../lib/scroll';
 
 export default function SiteHeader({ overlay = false }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [scrolled, setScrolled] = useState(false);
   const [activeId, setActiveId] = useState(SECTION_IDS.HOME);
@@ -52,7 +52,7 @@ export default function SiteHeader({ overlay = false }) {
       setActiveId(sectionId);
       scrollToSection(sectionId);
     } else {
-      navigate(`/#${sectionId}`);
+      navigate(`/${search || ''}#${sectionId}`);
     }
   };
 

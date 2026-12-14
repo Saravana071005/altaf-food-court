@@ -67,21 +67,24 @@ export function normalizeIndianMobile(rawInput) {
   };
 }
 
-export function validateCustomerName(rawName) {
+export function validateCustomerName(rawName, { allowEmpty = false, minLength = 2 } = {}) {
   const clean = String(rawName ?? '')
     .trim()
     .replace(/\s+/g, ' ');
 
   if (!clean) {
+    if (allowEmpty) {
+      return { valid: true, name: null, error: '' };
+    }
     return { valid: false, name: '', error: 'Customer name is required.' };
   }
-  if (clean.length < 2) {
-    return { valid: false, name: '', error: 'Customer name must be at least 2 characters.' };
+  if (clean.length < minLength) {
+    return { valid: false, name: '', error: `Customer name must be at least ${minLength} character${minLength === 1 ? '' : 's'}.` };
   }
   if (clean.length > 80) {
     return { valid: false, name: '', error: 'Customer name cannot exceed 80 characters.' };
   }
-  if (!/[a-zA-Z\u00C0-\u024F\u0900-\u0DFF]/.test(clean)) {
+  if (!/[a-zA-Z0-9\u00C0-\u024F\u0900-\u0DFF]/.test(clean)) {
     return { valid: false, name: '', error: 'Please enter a valid customer name.' };
   }
   return { valid: true, name: clean, error: '' };

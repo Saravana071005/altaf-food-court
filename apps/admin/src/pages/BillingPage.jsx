@@ -143,9 +143,10 @@ export default function BillingPage() {
                       <td>
                         <strong>{ord.orderCode}</strong>
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{formatOrderDateTime(ord.createdAt)}</div>
-                        {ord.customerName ? (
+                        {(ord.customerName || ord.customerMobile) ? (
                           <div style={{ fontSize: '0.76rem', color: 'var(--brand-navy)', fontWeight: 600 }}>
-                            {ord.customerName} • {ord.customerMobile}
+                            {ord.customerName || 'Guest'}
+                            {ord.customerMobile ? ` • ${ord.customerMobile}` : ''}
                           </div>
                         ) : null}
                       </td>

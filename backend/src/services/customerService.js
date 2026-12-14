@@ -21,9 +21,11 @@ export async function upsertCustomerOnOrderCreate(
   session = null
 ) {
   const cleanAmount = roundCurrency(orderTotal || 0);
-  const setFields = {
-    name,
-  };
+  const cleanName = String(name || '').trim();
+  const setFields = {};
+  if (cleanName) {
+    setFields.name = cleanName;
+  }
 
   if (orderUpdatesConsent !== undefined) {
     setFields.orderUpdatesConsent = Boolean(orderUpdatesConsent);
@@ -48,25 +50,31 @@ export async function upsertCustomerOnOrderCreate(
     }
   }
 
+  const updateDoc = {
+    $setOnInsert: {
+      mobileNumber,
+      firstOrderDate: orderDate,
+    },
+    $max: {
+      lastOrderDate: orderDate,
+    },
+    $inc: {
+      totalOrders: 1,
+      totalAmountSpent: cleanAmount,
+    },
+  };
+  if (Object.keys(setFields).length > 0) {
+    updateDoc.$set = setFields;
+  }
+  if (cleanName) {
+    updateDoc.$addToSet = {
+      alternateNames: cleanName,
+    };
+  }
+
   return Customer.findOneAndUpdate(
     { mobileNumber },
-    {
-      $setOnInsert: {
-        mobileNumber,
-        firstOrderDate: orderDate,
-      },
-      $set: setFields,
-      $max: {
-        lastOrderDate: orderDate,
-      },
-      $inc: {
-        totalOrders: 1,
-        totalAmountSpent: cleanAmount,
-      },
-      $addToSet: {
-        alternateNames: name,
-      },
-    },
+    updateDoc,
     {
       upsert: true,
       returnDocument: 'after',

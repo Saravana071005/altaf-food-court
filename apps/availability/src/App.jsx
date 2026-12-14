@@ -1,10 +1,16 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import { SECTION_IDS } from './config/site';
 import { AvailabilityProvider } from './context/AvailabilityContext';
 import HomePage from './pages/HomePage';
 import ProductDetailPage from './pages/ProductDetailPage';
+
+function PreserveQueryNavigate({ hash = '' }) {
+  const { search } = useLocation();
+  const hashSuffix = hash ? `#${hash}` : '';
+  return <Navigate to={`/${search || ''}${hashSuffix}`} replace />;
+}
 
 export default function App() {
   return (
@@ -16,11 +22,15 @@ export default function App() {
             <Route path="menu/:id" element={<ProductDetailPage />} />
             <Route
               path="menu"
-              element={<Navigate to={`/#${SECTION_IDS.AVAILABILITY}`} replace />}
+              element={<PreserveQueryNavigate hash={SECTION_IDS.AVAILABILITY} />}
             />
             <Route
               path="availability"
-              element={<Navigate to={`/#${SECTION_IDS.AVAILABILITY}`} replace />}
+              element={<PreserveQueryNavigate hash={SECTION_IDS.AVAILABILITY} />}
+            />
+            <Route
+              path="order"
+              element={<PreserveQueryNavigate hash={SECTION_IDS.AVAILABILITY} />}
             />
             <Route
               path="about"

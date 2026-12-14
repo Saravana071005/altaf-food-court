@@ -803,6 +803,19 @@ body {
   gap: 0.45rem;
 }
 
+.table-qr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  background: var(--afc-navy);
+  color: var(--afc-white);
+  font: 500 0.86rem var(--afc-font-ui);
+  box-shadow: 0 6px 16px rgba(23, 41, 71, 0.14);
+}
+
 .stock-summary--light > div {
   background: var(--afc-white);
   box-shadow: inset 0 0 0 1px var(--afc-line), 0 4px 12px rgba(23, 41, 71, 0.04);

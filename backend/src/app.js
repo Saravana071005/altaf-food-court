@@ -21,6 +21,7 @@ import settingsRoutes from './routes/settingsRoutes.js';
 import systemRoutes from './routes/systemRoutes.js';
 import healthRoutes from './routes/healthRoutes.js';
 import waiterRoutes from './routes/waiterRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +69,7 @@ export function createExpressApp() {
   app.use('/api/orders', orderRoutes);
   app.use('/api/tables', tableRoutes);
   app.use('/api/waiter', waiterRoutes);
+  app.use('/api/notifications', notificationRoutes);
   app.use('/api/billing', billingRoutes);
   app.use('/api/customers', customerRoutes);
   app.use('/api/coupons', couponRoutes);

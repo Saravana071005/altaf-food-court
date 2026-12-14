@@ -41,9 +41,20 @@ const tableAssignmentSchema = new mongoose.Schema(
       enum: ['QR_SCAN', 'ADMIN_REASSIGN'],
       default: 'QR_SCAN',
     },
+    businessDate: {
+      type: String,
+      default: '',
+      trim: true,
+      index: true,
+    },
+    timezone: {
+      type: String,
+      default: 'Asia/Kolkata',
+      trim: true,
+    },
     status: {
       type: String,
-      enum: ['ACTIVE', 'RELEASED', 'OVERRIDDEN'],
+      enum: ['ACTIVE', 'RELEASED', 'OVERRIDDEN', 'EXPIRED'],
       default: 'ACTIVE',
       index: true,
     },
@@ -68,7 +79,7 @@ const tableAssignmentSchema = new mongoose.Schema(
     },
     releasedReason: {
       type: String,
-      enum: ['', 'BILL_CLOSED', 'ADMIN_OVERRIDE', 'ADMIN_RELEASE'],
+      enum: ['', 'BILL_CLOSED', 'PAYMENT_VERIFIED', 'SESSION_CLOSED', 'DAILY_RESET', 'ADMIN_OVERRIDE', 'ADMIN_RELEASE'],
       default: '',
     },
     assignedByAdminId: {

@@ -18,8 +18,11 @@ import {
 import {
   apiRequest,
   API_BASE_URL,
+  AVAILABILITY_APP_URL,
+  ENV_AVAILABILITY_APP_URL,
   ENV_ORDERING_APP_URL,
   ENV_WAITER_APP_URL,
+  isLocalOrPrivateUrl,
   ORDERING_APP_URL,
   WAITER_APP_URL,
   resolveOrderingBaseUrl,
@@ -77,7 +80,9 @@ export default function SettingsPage() {
     upiId: '',
     upiMerchantName: '',
     orderingAppUrl: ENV_ORDERING_APP_URL || ORDERING_APP_URL,
+    availabilityAppUrl: AVAILABILITY_APP_URL,
     waiterAppUrl: ENV_WAITER_APP_URL || WAITER_APP_URL,
+    servingDelayThresholdMinutes: 8,
   });
   const [upiFile, setUpiFile] = useState(null);
   const [upiPreview, setUpiPreview] = useState('');
@@ -148,7 +153,16 @@ export default function SettingsPage() {
       upiId: settings.upiId || '',
       upiMerchantName: settings.upiMerchantName || '',
       orderingAppUrl: ENV_ORDERING_APP_URL || settings.orderingAppUrl || ORDERING_APP_URL,
+      availabilityAppUrl:
+        (ENV_AVAILABILITY_APP_URL && !isLocalOrPrivateUrl(ENV_AVAILABILITY_APP_URL)
+          ? ENV_AVAILABILITY_APP_URL
+          : '') ||
+        (settings.availabilityAppUrl && !isLocalOrPrivateUrl(settings.availabilityAppUrl)
+          ? settings.availabilityAppUrl
+          : '') ||
+        AVAILABILITY_APP_URL,
       waiterAppUrl: ENV_WAITER_APP_URL || settings.waiterAppUrl || WAITER_APP_URL,
+      servingDelayThresholdMinutes: Number(settings.servingDelayThresholdMinutes || 8),
     });
     setUpiPreview(settings.upiQrImageUrl || '');
     setUpiFile(null);
@@ -165,6 +179,13 @@ export default function SettingsPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (form.availabilityAppUrl && isLocalOrPrivateUrl(form.availabilityAppUrl)) {
+      showToast(
+        'Customer Availability Website URL cannot use localhost, 127.0.0.1, or a private LAN IP. Use your deployed https:// domain.',
+        'error'
+      );
+      return;
+    }
     const fd = new FormData();
     Object.entries(form).forEach(([k, v]) => fd.append(k, String(v)));
     if (clearUpiQr) fd.append('clearUpiQr', 'true');
@@ -356,7 +377,26 @@ export default function SettingsPage() {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
           <div>
-            <label htmlFor="s-order-url" className="form-label">Customer Ordering Website Base URL (for Table QRs)</label>
+            <label htmlFor="s-avail-url" className="form-label">Customer Availability Website URL (for Table Dining QRs)</label>
+            <input
+              id="s-avail-url"
+              className="input-field"
+              placeholder="https://althaf-website.vercel.app"
+              value={form.availabilityAppUrl}
+              onChange={(e) => setForm({ ...form, availabilityAppUrl: e.target.value })}
+            />
+            {isLocalOrPrivateUrl(form.availabilityAppUrl) ? (
+              <div style={{ fontSize: '0.78rem', color: 'var(--status-unavailable-text)', marginTop: 4 }}>
+                Localhost / private IPs are blocked for Customer Table QRs. Use your deployed <code>https://</code> Availability URL.
+              </div>
+            ) : ENV_AVAILABILITY_APP_URL && !isLocalOrPrivateUrl(ENV_AVAILABILITY_APP_URL) ? (
+              <div style={{ fontSize: '0.78rem', color: 'var(--color-muted)', marginTop: 4 }}>
+                Authoritative override active via <code>VITE_AVAILABILITY_APP_URL</code>: <code>{ENV_AVAILABILITY_APP_URL}</code>
+              </div>
+            ) : null}
+          </div>
+          <div>
+            <label htmlFor="s-order-url" className="form-label">Customer Ordering Website Base URL (Legacy / Direct Ordering)</label>
             <input
               id="s-order-url"
               className="input-field"
@@ -377,6 +417,22 @@ export default function SettingsPage() {
           <div>
             <label htmlFor="s-radius" className="form-label">Service Radius (KM)</label>
             <input id="s-radius" type="number" min="1" step="0.5" className="input-field" value={form.serviceRadiusKm} onChange={(e) => setForm({ ...form, serviceRadiusKm: e.target.value })} />
+          </div>
+          <div>
+            <label htmlFor="s-delay-threshold" className="form-label">Food Serving Delay Alert (Minutes)</label>
+            <input
+              id="s-delay-threshold"
+              type="number"
+              min="1"
+              max="120"
+              step="1"
+              className="input-field"
+              value={form.servingDelayThresholdMinutes}
+              onChange={(e) => setForm({ ...form, servingDelayThresholdMinutes: e.target.value })}
+            />
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+              Default: 8 minutes after Kitchen marks a dish Ready without Waiter marking Served.
+            </div>
           </div>
         </div>
 

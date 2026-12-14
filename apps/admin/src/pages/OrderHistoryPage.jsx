@@ -77,20 +77,35 @@ export default function OrderHistoryPage() {
                   <tr key={ord._id}>
                     <td><strong>{ord.orderCode}</strong></td>
                     <td>
-                      {ord.customerName ? (
+                      {(ord.customerName || ord.customerMobile) ? (
                         <div>
-                          <strong style={{ color: 'var(--brand-navy)' }}>{ord.customerName}</strong>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{ord.customerMobile}</div>
+                          <strong style={{ color: 'var(--brand-navy)' }}>{ord.customerName || 'Guest'}</strong>
+                          {ord.customerMobile ? (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{ord.customerMobile}</div>
+                          ) : null}
                         </div>
                       ) : (
-                        <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>Walk-In / Legacy</span>
+                        <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>Walk-In / Optional</span>
                       )}
                     </td>
                     <td>
                       <div>{formatTableLabel(ord.tableNumber, ord.orderType)}</div>
                       <span className="badge badge-silver" style={{ marginTop: 2 }}>{formatOrderType(ord.orderType)}</span>
                     </td>
-                    <td>{ord.items.map((i) => `${i.productName} ×${i.quantity} (${formatCurrency(i.unitPrice)})`).join(', ')}</td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        {ord.items.map((i, idx) => (
+                          <div key={`${i.itemId || i.productId || idx}-${idx}`} style={{ fontSize: '0.84rem' }}>
+                            {i.productName} ×{i.quantity} ({formatCurrency(i.unitPrice)})
+                            {i.delayExceeded ? (
+                              <span className="badge badge-unavailable" style={{ marginLeft: 6, fontSize: '0.68rem' }}>
+                                Delayed{i.delayDurationMs ? ` ${Math.round(i.delayDurationMs / 60000)}m` : ''}
+                              </span>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
                     <td>
                       <strong>{formatCurrency(ord.totalAmount)}</strong>
                       {(Number(ord.productOfferDiscountAmount || 0) > 0 ||

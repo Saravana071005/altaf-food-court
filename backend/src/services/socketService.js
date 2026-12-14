@@ -1,7 +1,7 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { isOriginAllowed } from '../config/env.js';
+import { env, isOriginAllowed } from '../config/env.js';
 import { User } from '../models/User.js';
 import { normalizeUserRole } from '../utils/userRoles.js';
 

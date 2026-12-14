@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { formatCurrency, resolveImageUrl } from '../../../../shared/utils/formatters.js';
 import { API_BASE_URL } from '../api/client';
@@ -11,8 +11,10 @@ import { getCategory, getDisplayPrice, isOutOfStock } from '../lib/menu';
 
 export default function ProductDetailPage() {
   const { id } = useParams();
+  const { search } = useLocation();
   const { products, status, refresh } = useAvailability();
   const product = products.find((p) => p._id === id || p.productId === id);
+  const backMenuUrl = `/${search || ''}#availability`;
 
   useEffect(() => {
     if (product) document.title = `${product.productName} — ALTHAF FOOD COURT`;
@@ -48,7 +50,7 @@ export default function ProductDetailPage() {
             {status === 'error' ? (
               <button type="button" className="btn-solid" onClick={refresh}>Try again</button>
             ) : null}
-            <Link to="/#availability" className="btn-outline">Back to menu</Link>
+            <Link to={backMenuUrl} className="btn-outline">Back to menu</Link>
           </div>
         </div>
       </div>
@@ -66,7 +68,7 @@ export default function ProductDetailPage() {
   return (
     <>
       <div className="site-container detail">
-        <Link to="/#availability" className="back-link">
+        <Link to={backMenuUrl} className="back-link">
           <ArrowLeft size={16} /> Back to menu
         </Link>
 

@@ -1,9 +1,18 @@
-import { normalizeOrderStatus, ORDER_STATUS } from '../constants/orderStatus.js';
+import {
+  deriveOrderItemStatus,
+  ITEM_STATUS,
+  normalizeOrderStatus,
+  ORDER_STATUS,
+} from '../constants/orderStatus.js';
 import { PAYMENT_METHODS, PAYMENT_STATUS } from '../constants/payment.js';
 import { withMongoTransaction } from '../config/db.js';
 import { Order } from '../models/Order.js';
 import { recordAuditLog } from '../services/auditService.js';
-import { emitRealtimeEvent, emitRoleEvent } from '../services/socketService.js';
+import {
+  emitNotificationRealtime,
+  resolvePaymentPendingNotifications,
+} from '../services/notificationService.js';
+import { emitRealtimeEvent, emitRoleEvent, emitWaiterEvent } from '../services/socketService.js';
 import { asyncHandler, sendSuccess } from '../utils/apiResponse.js';
 import { roundCurrency } from '../utils/pricing.js';
 import {
@@ -58,64 +67,108 @@ export const getBilling = asyncHandler(async (req, res) => {
 });
 
 export const markOrderPaymentPaid = asyncHandler(async (req, res) => {
-  const { updatedDoc, rawTable } = await withMongoTransaction(async (session) => {
-    const opts = session ? { session } : {};
-    const orderDoc = await findOrderDocByParam(req.params.orderId, session);
-    if (!orderDoc) {
-      throw Object.assign(new Error('Order not found.'), { statusCode: 404 });
-    }
+  const { updatedDoc, rawTable, txResolvedAlerts = [], releasedTable = false } =
+    await withMongoTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const orderDoc = await findOrderDocByParam(req.params.orderId, session);
+      if (!orderDoc) {
+        throw Object.assign(new Error('Order not found.'), { statusCode: 404 });
+      }
 
-    const currentStatus = normalizeOrderStatus(orderDoc.orderStatus, orderDoc.paymentStatus);
+      const currentStatus = normalizeOrderStatus(orderDoc.orderStatus, orderDoc.paymentStatus);
 
-    if (currentStatus === ORDER_STATUS.CANCELLED || currentStatus === ORDER_STATUS.REJECTED) {
-      throw Object.assign(new Error(`${currentStatus} orders cannot be marked as paid.`), {
-        statusCode: 400,
-      });
-    }
+      if (currentStatus === ORDER_STATUS.CANCELLED || currentStatus === ORDER_STATUS.REJECTED) {
+        throw Object.assign(new Error(`${currentStatus} orders cannot be marked as paid.`), {
+          statusCode: 400,
+        });
+      }
 
-    if (orderDoc.paymentStatus === PAYMENT_STATUS.PAID) {
-      throw Object.assign(
-        new Error(`Payment for ${orderDoc.orderCode} is already marked PAID.`),
-        { statusCode: 409 }
+      if (orderDoc.paymentStatus === PAYMENT_STATUS.PAID) {
+        throw Object.assign(
+          new Error(`Payment for ${orderDoc.orderCode} is already marked PAID.`),
+          { statusCode: 409 }
+        );
+      }
+
+      const now = new Date();
+      orderDoc.paymentStatus = PAYMENT_STATUS.PAID;
+      orderDoc.paidAt = orderDoc.paidAt || now;
+
+      const activeItems = (orderDoc.items || []).filter(
+        (it) => deriveOrderItemStatus(it, currentStatus) !== ITEM_STATUS.CANCELLED
       );
-    }
+      const allItemsServed =
+        currentStatus === ORDER_STATUS.SERVED ||
+        currentStatus === ORDER_STATUS.COMPLETED ||
+        (activeItems.length > 0 &&
+          activeItems.every((it) => deriveOrderItemStatus(it, currentStatus) === ITEM_STATUS.SERVED));
 
-    const now = new Date();
-    orderDoc.paymentStatus = PAYMENT_STATUS.PAID;
-    orderDoc.paidAt = orderDoc.paidAt || now;
-    await orderDoc.save(opts);
+      if (allItemsServed && !orderDoc.sessionClosedAt) {
+        orderDoc.sessionClosedAt = now;
+        orderDoc.closedByRole = 'ADMIN';
+        orderDoc.closedByWaiterId = req.user?.adminId || 'ADMIN';
+      }
 
-    if (orderDoc.tableNumber) {
-      await refreshTableOccupancy(orderDoc.tableNumber, session, req.user);
-    }
+      await orderDoc.save(opts);
 
-    await recordAuditLog(
-      {
-        actor: req.user,
-        action: 'PAYMENT_SETTLED',
-        entityType: 'ORDER',
-        entityId: String(orderDoc._id),
-        summary: `Marked payment PAID for order ${orderDoc.orderCode} (₹${orderDoc.totalAmount})`,
-      },
-      session
-    );
+      let releasedTable = false;
+      if (orderDoc.tableNumber) {
+        const tblRes = await refreshTableOccupancy(orderDoc.tableNumber, session, req.user);
+        releasedTable = Boolean(tblRes?.releasedAssignment);
+      }
 
-    return {
-      updatedDoc: orderDoc.toObject(),
-      rawTable: orderDoc.tableNumber,
-    };
-  });
+      const resolvedAlerts = await resolvePaymentPendingNotifications(
+        {
+          orderId: orderDoc._id,
+          tableSessionId: orderDoc.tableSessionId,
+          resolvedAt: now,
+          reason: 'PAYMENT_VERIFIED',
+        },
+        session
+      );
+
+      await recordAuditLog(
+        {
+          actor: req.user,
+          action: 'PAYMENT_SETTLED',
+          entityType: 'ORDER',
+          entityId: String(orderDoc._id),
+          summary: `Marked payment PAID for order ${orderDoc.orderCode} (₹${orderDoc.totalAmount})`,
+        },
+        session
+      );
+
+      return {
+        updatedDoc: orderDoc.toObject(),
+        rawTable: orderDoc.tableNumber,
+        txResolvedAlerts: resolvedAlerts,
+        releasedTable,
+      };
+    });
 
   const updated = sanitizeOrderForResponse(updatedDoc);
   syncOrderRealtimeEvents(updatedDoc);
+  for (const al of txResolvedAlerts) {
+    emitNotificationRealtime(al, 'notification:updated');
+  }
   if (rawTable) {
     emitRealtimeEvent('table:updated', { tableNumber: rawTable });
-    emitRoleEvent(['ADMIN', 'WAITER'], 'table:monitoring:updated', { tableNumber: rawTable });
+    emitRoleEvent(['ADMIN', 'WAITER'], 'table:monitoring:updated', {
+      tableNumber: rawTable,
+      paymentVerified: true,
+      sessionClosed: releasedTable || Boolean(updated.sessionClosedAt),
+    });
+    if ((releasedTable || updated.sessionClosedAt) && updatedDoc.assignedWaiter) {
+      emitWaiterEvent(updatedDoc.assignedWaiter, 'waiter:table:closed', {
+        tableNumber: rawTable,
+        orderCode: updated.orderCode,
+      });
+    }
   }
 
   return sendSuccess(
     res,
     updated,
-    `Payment confirmed for ${updated.orderCode}. Order is ${updated.orderStatus}.`
+    `Payment confirmed for ${updated.orderCode}. ${releasedTable || updated.sessionClosedAt ? 'Table closed cleanly.' : `Order is ${updated.orderStatus}.`}`
   );
 });

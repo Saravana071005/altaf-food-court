@@ -19,14 +19,19 @@ import {
   ExternalLink,
   Bell,
   RefreshCw,
+  AlertTriangle,
+  CreditCard,
+  Check,
 } from 'lucide-react';
 import {
   CHEF_VISIBLE_STATUSES,
   normalizeOrderStatus,
+  NOTIFICATION_TYPES,
   ORDER_STATUS,
 } from '../../../../shared/constants/orderStatus.js';
+import { formatOrderTime, formatTableLabel } from '../../../../shared/utils/formatters.js';
 import BrandLogo from './BrandLogo';
-import { AVAILABILITY_APP_URL, resolveOrderingBaseUrl } from '../api/client';
+import { resolveAvailabilityBaseUrl, resolveOrderingBaseUrl } from '../api/client';
 import { useAdmin } from '../context/AdminContext';
 import './AdminLayout.css';
 
@@ -55,6 +60,8 @@ export default function AdminLayout() {
     isChef,
     authChecking,
     orders,
+    activeNotifications = [],
+    acknowledgeNotification,
     settings,
     health,
     loadingData,
@@ -63,10 +70,12 @@ export default function AdminLayout() {
     logout,
   } = useAdmin();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
   const orderingUrlResolution = resolveOrderingBaseUrl(settings);
+  const availabilityUrlResolution = resolveAvailabilityBaseUrl(settings);
 
   const incomingNewCount = useMemo(
     () =>
@@ -199,9 +208,9 @@ export default function AdminLayout() {
                   Ordering URL Not Set
                 </button>
               )}
-              {AVAILABILITY_APP_URL ? (
+              {availabilityUrlResolution.baseAvailabilityUrl ? (
                 <a
-                  href={AVAILABILITY_APP_URL}
+                  href={availabilityUrlResolution.baseAvailabilityUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="btn btn-sm admin-sidebar__footer-btn"
@@ -242,7 +251,143 @@ export default function AdminLayout() {
             <h1 className="admin-topbar__title">{pageTitle}</h1>
           </div>
 
-          <div className="admin-topbar__right">
+          <div className="admin-topbar__right" style={{ position: 'relative' }}>
+            {!isChef ? (
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${
+                    activeNotifications.some((n) => n.type === NOTIFICATION_TYPES.FOOD_SERVING_DELAY)
+                      ? 'btn-danger'
+                      : activeNotifications.length > 0
+                        ? 'btn-primary'
+                        : 'btn-outline'
+                  }`}
+                  onClick={() => setNotifOpen((cur) => !cur)}
+                  aria-label="In-App Workflow Notifications"
+                >
+                  <Bell size={14} />
+                  Alerts ({activeNotifications.length})
+                </button>
+
+                {notifOpen ? (
+                  <div
+                    className="card"
+                    role="dialog"
+                    aria-label="Admin Workflow Notifications"
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 8px)',
+                      right: 0,
+                      width: 390,
+                      maxWidth: '92vw',
+                      maxHeight: 440,
+                      overflowY: 'auto',
+                      zIndex: 90,
+                      padding: '0.9rem',
+                      boxShadow: '0 18px 42px rgba(15, 29, 53, 0.25)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingBottom: '0.5rem',
+                        marginBottom: '0.6rem',
+                        borderBottom: '1px solid var(--border-default)',
+                      }}
+                    >
+                      <strong style={{ color: 'var(--brand-navy)', fontSize: '0.92rem' }}>
+                        Workflow Alerts ({activeNotifications.length})
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setNotifOpen(false)}
+                        aria-label="Close alerts"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+
+                    {activeNotifications.length === 0 ? (
+                      <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)' }}>
+                        No active serving delay or unverified payment alerts.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                        {activeNotifications.map((n) => {
+                          const isDelay = n.type === NOTIFICATION_TYPES.FOOD_SERVING_DELAY;
+                          return (
+                            <div
+                              key={n._id}
+                              style={{
+                                padding: '0.65rem 0.75rem',
+                                borderRadius: 'var(--radius-sm)',
+                                border: `1px solid ${isDelay ? '#fecaca' : '#fde68a'}`,
+                                background: isDelay ? '#fef2f2' : '#fffbeb',
+                                fontSize: '0.82rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                                <strong
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    color: isDelay ? '#991b1b' : '#92400e',
+                                  }}
+                                >
+                                  {isDelay ? <AlertTriangle size={13} /> : <CreditCard size={13} />}
+                                  {n.title}
+                                </strong>
+                                <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                  {formatTableLabel(n.tableNumber)} • {n.orderCode}
+                                </span>
+                              </div>
+                              <div style={{ color: 'var(--brand-navy)', fontWeight: 600 }}>
+                                {n.message}
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, gap: 6, flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                  {isDelay && n.kitchenReadyAt
+                                    ? `Ready: ${formatOrderTime(n.kitchenReadyAt)}`
+                                    : formatOrderTime(n.createdAt)}
+                                </span>
+                                <div style={{ display: 'flex', gap: 6 }}>
+                                  {!isDelay ? (
+                                    <Link
+                                      to="/billing"
+                                      onClick={() => setNotifOpen(false)}
+                                      className="btn btn-primary btn-sm"
+                                      style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                                    >
+                                      Verify Payment
+                                    </Link>
+                                  ) : null}
+                                  {!n.acknowledgedByAdminAt ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-outline btn-sm"
+                                      style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                                      onClick={() => acknowledgeNotification(n._id).catch(() => {})}
+                                    >
+                                      <Check size={12} /> Ack
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             {!isChef && incomingNewCount > 0 ? (
               <Link to="/orders" className="badge badge-unavailable" style={{ padding: '0.36rem 0.78rem' }}>
                 <Bell size={13} />

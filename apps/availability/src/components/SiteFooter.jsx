@@ -10,7 +10,7 @@ import MapsLink from './MapsLink';
 
 export default function SiteFooter() {
   const { restaurant } = useAvailability();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
 
   const phone = String(restaurant?.phone || '').trim() || BRAND.defaultPhone;
@@ -21,7 +21,7 @@ export default function SiteFooter() {
     if (pathname === '/') {
       scrollToSection(sectionId);
     } else {
-      navigate(`/#${sectionId}`);
+      navigate(`/${search || ''}#${sectionId}`);
     }
   };
 

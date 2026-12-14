@@ -89,11 +89,11 @@ export default function CustomersPage() {
     const compactDigits = q.replace(/[\s+-]/g, '').replace(/^91(?=[6-9]\d{9}$)/, '');
     return customers.filter((c) => {
       const nameMatch =
-        c.name.toLowerCase().includes(q) ||
-        (c.alternateNames || []).some((n) => n.toLowerCase().includes(q));
+        String(c.name || '').toLowerCase().includes(q) ||
+        (c.alternateNames || []).some((n) => String(n || '').toLowerCase().includes(q));
       const mobMatch =
-        c.mobileNumber.includes(q) ||
-        (compactDigits && c.mobileNumber.includes(compactDigits));
+        String(c.mobileNumber || '').includes(q) ||
+        (compactDigits && String(c.mobileNumber || '').includes(compactDigits));
       return nameMatch || mobMatch;
     });
   }, [customers, search]);

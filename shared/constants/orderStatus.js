@@ -43,6 +43,76 @@ export const ORDER_PROGRESS_STEPS = [
   ORDER_STATUS.SERVED,
 ];
 
+export const ITEM_STATUS = {
+  PENDING: 'PENDING',
+  PREPARING: 'PREPARING',
+  READY: 'READY',
+  SERVED: 'SERVED',
+  CANCELLED: 'CANCELLED',
+};
+
+export const ITEM_STATUS_LIST = Object.values(ITEM_STATUS);
+
+export const ITEM_STATUS_LABELS = {
+  PENDING: 'Pending',
+  PREPARING: 'Preparing',
+  READY: 'Ready',
+  SERVED: 'Served',
+  CANCELLED: 'Cancelled',
+};
+
+export const NOTIFICATION_TYPES = {
+  FOOD_SERVING_DELAY: 'FOOD_SERVING_DELAY',
+  PAYMENT_PENDING: 'PAYMENT_PENDING',
+};
+
+export function deriveOrderItemStatus(item, parentOrderStatus = '') {
+  const normParent = normalizeOrderStatus(parentOrderStatus);
+  if (normParent === ORDER_STATUS.CANCELLED || normParent === ORDER_STATUS.REJECTED) {
+    return ITEM_STATUS.CANCELLED;
+  }
+  if (item?.itemStatus && ITEM_STATUS_LIST.includes(item.itemStatus)) {
+    return item.itemStatus;
+  }
+  if (normParent === ORDER_STATUS.SERVED || normParent === ORDER_STATUS.COMPLETED) {
+    return ITEM_STATUS.SERVED;
+  }
+  if (normParent === ORDER_STATUS.READY) return ITEM_STATUS.READY;
+  if (normParent === ORDER_STATUS.PREPARING) return ITEM_STATUS.PREPARING;
+  return ITEM_STATUS.PENDING;
+}
+
+export function deriveParentOrderStatusFromItems(items = [], currentOrderStatus = ORDER_STATUS.ACCEPTED) {
+  const normCurrent = normalizeOrderStatus(currentOrderStatus);
+  if (
+    normCurrent === ORDER_STATUS.CANCELLED ||
+    normCurrent === ORDER_STATUS.REJECTED ||
+    normCurrent === ORDER_STATUS.NEW ||
+    normCurrent === ORDER_STATUS.PENDING
+  ) {
+    return normCurrent;
+  }
+  const activeItems = (items || []).filter(
+    (it) => deriveOrderItemStatus(it, normCurrent) !== ITEM_STATUS.CANCELLED
+  );
+  if (activeItems.length === 0) return normCurrent;
+
+  const statuses = activeItems.map((it) => deriveOrderItemStatus(it, normCurrent));
+  if (statuses.every((s) => s === ITEM_STATUS.SERVED)) {
+    return ORDER_STATUS.SERVED;
+  }
+  const hasReady = statuses.includes(ITEM_STATUS.READY);
+  const hasPending = statuses.includes(ITEM_STATUS.PENDING);
+  const hasPreparing = statuses.includes(ITEM_STATUS.PREPARING);
+  if (hasReady && !hasPending && !hasPreparing) {
+    return ORDER_STATUS.READY;
+  }
+  if (hasPreparing || hasReady || statuses.includes(ITEM_STATUS.SERVED)) {
+    return ORDER_STATUS.PREPARING;
+  }
+  return ORDER_STATUS.ACCEPTED;
+}
+
 export const ORDER_STATUS_LABELS = {
   NEW: 'New Order',
   PENDING: 'Payment Pending',

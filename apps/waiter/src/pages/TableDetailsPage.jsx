@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Ban,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -16,8 +17,14 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { AVAILABILITY, AVAILABILITY_LABELS, isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
-import { ORDER_STATUS, ORDER_STATUS_LABELS } from '../../../../shared/constants/orderStatus.js';
+import { AVAILABILITY_LABELS, isOrderBlockedAvailability } from '../../../../shared/constants/availability.js';
+import {
+  deriveOrderItemStatus,
+  ITEM_STATUS,
+  ITEM_STATUS_LABELS,
+  ORDER_STATUS,
+  ORDER_STATUS_LABELS,
+} from '../../../../shared/constants/orderStatus.js';
 import { TABLE_ENGAGEMENT_LABELS } from '../../../../shared/constants/tables.js';
 import {
   formatCurrency,
@@ -25,7 +32,8 @@ import {
   formatTableLabel,
   resolveImageUrl,
 } from '../../../../shared/utils/formatters.js';
-import { API_BASE_URL, apiRequest, createWaiterSocket } from '../api/client';
+import { API_BASE_URL, apiRequest, createWaiterSocket, postIdempotentRequest } from '../api/client';
+import { CancelOrderModal, CloseTableModal } from '../components/WaiterOrderActionModals';
 import WaiterShell from '../components/WaiterShell';
 import { useWaiter } from '../context/WaiterContext';
 
@@ -53,9 +61,45 @@ function createClientRequestId() {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function readTableDraft(tableNum) {
+  try {
+    const raw = sessionStorage.getItem(`altaf_waiter_draft_t${tableNum}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeTableDraft(tableNum, draft) {
+  try {
+    sessionStorage.setItem(`altaf_waiter_draft_t${tableNum}`, JSON.stringify(draft));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearTableDraft(tableNum) {
+  try {
+    sessionStorage.removeItem(`altaf_waiter_draft_t${tableNum}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function TableDetailsPage() {
   const { tableNumber } = useParams();
-  const { user, assignedTables, refreshTables, showToast } = useWaiter();
+  const [searchParams] = useSearchParams();
+  const {
+    user,
+    assignedTables,
+    servingDelayThresholdMinutes = 8,
+    refreshTables,
+    optimisticAppendOrder,
+    markOrderItemServed,
+    cancelOrder,
+    closeTableSession,
+    showToast,
+  } = useWaiter();
 
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState('');
@@ -70,15 +114,20 @@ export default function TableDetailsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showOrderSheet, setShowOrderSheet] = useState(false);
 
-  // Draft order cart with persistent clientRequestId per draft attempt (prevents duplicate submissions)
-  const [cartMap, setCartMap] = useState({});
-  const [customerName, setCustomerName] = useState('');
-  const [customerMobile, setCustomerMobile] = useState('');
+  // Draft order cart with persistent clientRequestId per draft attempt (prevents duplicate submissions on retry)
+  const initialDraft = readTableDraft(tableNumber);
+  const [cartMap, setCartMap] = useState(() => initialDraft?.cartMap || {});
+  const [customerName, setCustomerName] = useState(() => initialDraft?.customerName || '');
+  const [customerMobile, setCustomerMobile] = useState(() => initialDraft?.customerMobile || '');
   const [customerError, setCustomerError] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState(false);
   const [servingId, setServingId] = useState('');
-  const clientRequestIdRef = useRef(createClientRequestId());
+  const [cancelTargetOrder, setCancelTargetOrder] = useState(null);
+  const [cancellingOrder, setCancellingOrder] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closingTable, setClosingTable] = useState(false);
+  const clientRequestIdRef = useRef(initialDraft?.clientRequestId || createClientRequestId());
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -102,9 +151,17 @@ export default function TableDetailsPage() {
   }, [tableNumber]);
 
   useEffect(() => {
+    const saved = readTableDraft(tableNumber);
     setLoading(true);
-    setCartMap({});
+    setCartMap(saved?.cartMap || {});
+    setCustomerName(saved?.customerName || '');
+    setCustomerMobile(saved?.customerMobile || '');
+    clientRequestIdRef.current = saved?.clientRequestId || createClientRequestId();
+    setCustomerError('');
     setShowOrderSheet(false);
+    if (searchParams.get('mode') === 'add') {
+      setMobileSection('MENU');
+    }
     loadTableDetails();
 
     const socket = createWaiterSocket();
@@ -113,30 +170,83 @@ export default function TableDetailsPage() {
         loadTableDetails();
       }
     };
+    const syncOnReconnect = () => loadTableDetails();
+    const syncOnVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        loadTableDetails();
+      }
+    };
 
     socket.on('connect', loadTableDetails);
+    socket.io.on('reconnect', syncOnReconnect);
     socket.on('new_order', (p) => syncIfRelevant(p?.order));
+    socket.on('order:created', (p) => syncIfRelevant(p?.order));
     socket.on('order_updated', (p) => syncIfRelevant(p?.order));
     socket.on('order:updated', (p) => syncIfRelevant(p?.order));
     socket.on('kitchen:order:updated', (p) => syncIfRelevant(p?.order));
+    socket.on('kitchen:order:removed', loadTableDetails);
     socket.on('menu:updated', loadTableDetails);
+    socket.on('table:updated', syncIfRelevant);
     socket.on('table:monitoring:updated', syncIfRelevant);
+    socket.on('waiter:item:ready', syncIfRelevant);
+    socket.on('waiter:order:served', loadTableDetails);
+    socket.on('waiter:order:cancelled', loadTableDetails);
+    socket.on('waiter:table:closed', syncIfRelevant);
+    socket.on('notification:created', syncIfRelevant);
+    socket.on('notification:updated', syncIfRelevant);
     socket.on('waiter:assignment:changed', loadTableDetails);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', syncOnReconnect);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncOnVisible);
+    }
 
     const timer = window.setInterval(loadTableDetails, 4000);
     return () => {
       socket.off('connect', loadTableDetails);
+      socket.io.off('reconnect', syncOnReconnect);
       socket.off('new_order');
+      socket.off('order:created');
       socket.off('order_updated');
       socket.off('order:updated');
       socket.off('kitchen:order:updated');
+      socket.off('kitchen:order:removed');
       socket.off('menu:updated');
+      socket.off('table:updated');
       socket.off('table:monitoring:updated');
+      socket.off('waiter:item:ready');
+      socket.off('waiter:order:served');
+      socket.off('waiter:order:cancelled');
+      socket.off('waiter:table:closed');
+      socket.off('notification:created');
+      socket.off('notification:updated');
       socket.off('waiter:assignment:changed');
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', syncOnReconnect);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncOnVisible);
+      }
       socket.disconnect();
       window.clearInterval(timer);
     };
-  }, [tableNumber, loadTableDetails]);
+  }, [tableNumber, loadTableDetails, searchParams]);
+
+  useEffect(() => {
+    const hasItems = Object.keys(cartMap).length > 0;
+    if (!hasItems && !customerName && !customerMobile) {
+      clearTableDraft(tableNumber);
+      return;
+    }
+    writeTableDraft(tableNumber, {
+      cartMap,
+      customerName,
+      customerMobile,
+      clientRequestId: clientRequestIdRef.current,
+    });
+  }, [tableNumber, cartMap, customerName, customerMobile]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -210,55 +320,109 @@ export default function TableDetailsPage() {
     }
 
     const cleanName = customerName.trim();
-    const normalizedMobile = normalizeCustomerMobileInput(customerMobile);
+    const rawMobile = customerMobile.trim();
+    let normalizedMobile = '';
 
-    if (cleanName.length < 2) {
-      setCustomerError('Enter customer name (at least 2 characters).');
+    if (cleanName && cleanName.length > 80) {
+      setCustomerError('Customer name cannot exceed 80 characters.');
       return;
     }
-    if (!normalizedMobile) {
-      setCustomerError('Enter a valid 10-digit customer mobile number (starting with 6–9).');
-      return;
+    if (rawMobile) {
+      normalizedMobile = normalizeCustomerMobileInput(rawMobile);
+      if (!normalizedMobile) {
+        setCustomerError('Enter a valid 10-digit mobile number (starting with 6–9) or leave it blank.');
+        return;
+      }
     }
 
+    const reqId = clientRequestIdRef.current || createClientRequestId();
+    clientRequestIdRef.current = reqId;
     setSubmitting(true);
+
     try {
-      const res = await apiRequest(`/api/waiter/tables/${encodeURIComponent(tableNumber)}/orders`, {
-        method: 'POST',
-        body: JSON.stringify({
+      const res = await postIdempotentRequest(
+        `/api/waiter/tables/${encodeURIComponent(tableNumber)}/orders`,
+        {
           items: cartItems.map((it) => ({ productId: it._id, quantity: it.quantity })),
-          customerName: cleanName,
-          customerMobile: normalizedMobile,
-          clientRequestId: clientRequestIdRef.current,
-        }),
+          ...(cleanName ? { customerName: cleanName } : {}),
+          ...(normalizedMobile ? { customerMobile: normalizedMobile } : {}),
+          clientRequestId: reqId,
+        },
+        { retries: 1, timeoutMs: 15000 }
+      );
+
+      // Immediately update UI once MongoDB Atlas persistence is confirmed (never wait on background sync!)
+      setActiveOrders((prev) => {
+        if (prev.some((o) => String(o._id) === String(res._id))) return prev;
+        return [res, ...prev];
       });
-      showToast(`Order ${res.orderCode} sent to Kitchen!`, 'success');
+      optimisticAppendOrder(tableNumber, res);
       setCartMap({});
       setCustomerName('');
       setCustomerMobile('');
       setCustomerError('');
       setShowOrderSheet(false);
+      clearTableDraft(tableNumber);
       clientRequestIdRef.current = createClientRequestId();
-      await Promise.all([loadTableDetails(), refreshTables()]);
+      setSubmitting(false);
+
+      showToast(`Order ${res.orderCode} sent to Kitchen!`, 'success');
+
+      // Background sync for full consistency (errors never leave Sending locked)
+      Promise.allSettled([loadTableDetails(), refreshTables()]).catch(() => {});
     } catch (err) {
       const msg = err.message || 'Failed to place waiter order.';
       setCustomerError(msg);
       showToast(msg, 'error');
-    } finally {
       setSubmitting(false);
     }
   };
 
-  const handleMarkServed = async (order) => {
-    setServingId(order._id);
+  const handleServeItem = async (orderId, itemId, quantity = null) => {
+    const key = `${orderId}-${itemId}-${quantity ?? 'all'}`;
+    setServingId(key);
     try {
-      await apiRequest(`/api/waiter/orders/${order._id}/serve`, { method: 'PATCH' });
-      showToast(`Order ${order.orderCode} marked SERVED.`, 'success');
-      await Promise.all([loadTableDetails(), refreshTables()]);
+      const res = await markOrderItemServed(orderId, itemId, quantity);
+      if (res?.order?._id) {
+        setActiveOrders((prev) =>
+          prev.map((o) => (String(o._id) === String(res.order._id) ? res.order : o))
+        );
+      }
+      Promise.allSettled([loadTableDetails(), refreshTables()]).catch(() => {});
     } catch (err) {
-      showToast(err.message || 'Could not mark order served.', 'error');
+      showToast(err?.message || 'Could not mark item served.', 'error');
     } finally {
       setServingId('');
+    }
+  };
+
+  const handleConfirmCancelOrder = async (order, reason) => {
+    if (cancellingOrder) return;
+    setCancellingOrder(true);
+    try {
+      await cancelOrder(order, reason);
+      setActiveOrders((prev) => prev.filter((o) => String(o._id) !== String(order._id)));
+      setCancelTargetOrder(null);
+      Promise.allSettled([loadTableDetails(), refreshTables()]).catch(() => {});
+    } catch (err) {
+      showToast(err?.message || 'Unable to cancel order.', 'error');
+    } finally {
+      setCancellingOrder(false);
+    }
+  };
+
+  const handleConfirmCloseTable = async (tblNum) => {
+    if (closingTable) return;
+    setClosingTable(true);
+    try {
+      await closeTableSession(tblNum);
+      setActiveOrders([]);
+      setShowCloseModal(false);
+      Promise.allSettled([loadTableDetails(), refreshTables()]).catch(() => {});
+    } catch (err) {
+      showToast(err?.message || 'Unable to close table session.', 'error');
+    } finally {
+      setClosingTable(false);
     }
   };
 
@@ -348,36 +512,35 @@ export default function TableDetailsPage() {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
         <label htmlFor="waiter-customer-name" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--brand-navy)' }}>
-          Customer Name *
+          Customer Name <span style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>(Optional)</span>
         </label>
         <input
           id="waiter-customer-name"
           type="text"
           className="input-field"
-          placeholder="Enter customer name"
+          placeholder="Optional customer name"
+          maxLength={80}
           value={customerName}
           onChange={(e) => {
             setCustomerName(e.target.value);
             if (customerError) setCustomerError('');
           }}
-          required
         />
 
         <label htmlFor="waiter-customer-mobile" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--brand-navy)', marginTop: 2 }}>
-          Customer Mobile Number *
+          Customer Mobile Number <span style={{ fontWeight: 500, color: 'var(--text-secondary)' }}>(Optional)</span>
         </label>
         <input
           id="waiter-customer-mobile"
           type="tel"
           inputMode="numeric"
           className="input-field"
-          placeholder="Enter 10-digit mobile number"
+          placeholder="Optional 10-digit mobile"
           value={customerMobile}
           onChange={(e) => {
             setCustomerMobile(e.target.value);
             if (customerError) setCustomerError('');
           }}
-          required
         />
       </div>
 
@@ -404,74 +567,193 @@ export default function TableDetailsPage() {
     </form>
   );
 
-  const renderActiveOrdersList = () => (
+  const renderActiveOrdersList = () => {
+    const thresholdMs = Math.max(1, Number(servingDelayThresholdMinutes || 8)) * 60 * 1000;
+    const allOrdersAwaitingPayment =
+      activeOrders.length > 0 && activeOrders.every((ord) => ord.awaitingPayment);
+
+    return (
     <section className="card" style={{ padding: '0.95rem' }}>
-      <h2 className="waiter-section-title" style={{ marginBottom: '0.75rem' }}>
-        <ChefHat size={17} /> Table Orders ({activeOrders.length})
-      </h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+        <h2 className="waiter-section-title" style={{ margin: 0 }}>
+          <ChefHat size={17} /> Table Orders ({activeOrders.length})
+        </h2>
+        {allOrdersAwaitingPayment ? (
+          <span className="status-pill status-pill--preparing" style={{ fontSize: '0.74rem' }}>
+            Awaiting Payment Verification (Admin)
+          </span>
+        ) : null}
+      </div>
 
       {activeOrders.length === 0 ? (
         <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
           No active orders on {formatTableLabel(Number(tableNumber))} yet.
         </p>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
-          {activeOrders.map((ord) => (
-            <div
-              key={ord._id}
-              style={{
-                border: '1px solid var(--border-default)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '0.75rem',
-                background: 'var(--bg-primary)',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong style={{ color: 'var(--brand-navy)' }}>{ord.orderCode}</strong>
-                <span className={orderStatusClass(ord.orderStatus)}>
-                  {ORDER_STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
-                </span>
-              </div>
-
-              <div style={{ fontSize: '0.84rem', marginBottom: 6 }}>
-                {(ord.items || []).map((i, idx) => (
-                  <div key={idx}>
-                    {i.productName} × {i.quantity}
-                  </div>
-                ))}
-              </div>
-
-              {ord.customerNote ? (
-                <div style={{ fontSize: '0.76rem', color: '#92400e', marginBottom: 4 }}>
-                  Note: {ord.customerNote}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {activeOrders.map((ord) => {
+            const canCancelOrder =
+              ord.orderStatus !== ORDER_STATUS.SERVED &&
+              ord.orderStatus !== ORDER_STATUS.COMPLETED &&
+              ord.orderStatus !== ORDER_STATUS.CANCELLED &&
+              ord.orderStatus !== ORDER_STATUS.REJECTED;
+            return (
+              <div
+                key={ord._id}
+                style={{
+                  border: '1px solid var(--border-default)',
+                  borderRadius: 'var(--radius-sm)',
+                  padding: '0.75rem',
+                  background: 'var(--bg-primary)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6, flexWrap: 'wrap' }}>
+                  <strong style={{ color: 'var(--brand-navy)' }}>{ord.orderCode}</strong>
+                  <span className={ord.awaitingPayment ? 'status-pill status-pill--preparing' : orderStatusClass(ord.orderStatus)}>
+                    {ord.awaitingPayment
+                      ? 'All Served • Awaiting Payment'
+                      : ORDER_STATUS_LABELS[ord.orderStatus] || ord.orderStatus}
+                  </span>
                 </div>
-              ) : null}
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                <span>Order Time: {formatOrderTime(ord.createdAt)}</span>
-                <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontWeight: 700, color: '#1d4ed8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <Clock size={12} /> {formatLiveHMS(ord.kitchenSentAt || ord.acceptedAt || ord.createdAt, nowMs)}
-                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+                  {(ord.items || []).map((i, idx) => {
+                    const itemStatus = deriveOrderItemStatus(i, ord.orderStatus);
+                    const itemId = i.itemId || i.productId || `idx-${idx}`;
+                    const totalQty = Math.max(1, Number(i.quantity || 1));
+                    const servedQty = Math.min(totalQty, Math.max(0, Number(i.servedQuantity || 0)));
+                    const remQty = totalQty - servedQty;
+                    const isReady = itemStatus === ITEM_STATUS.READY;
+                    const readyMs = i.kitchenReadyAt ? Date.parse(i.kitchenReadyAt) : NaN;
+                    const waitMs = Number.isFinite(readyMs)
+                      ? Math.max(0, (i.servedAt ? Date.parse(i.servedAt) : nowMs) - readyMs)
+                      : 0;
+                    const isDelayed =
+                      Boolean(i.delayExceeded) ||
+                      (isReady && Number.isFinite(readyMs) && waitMs >= thresholdMs);
+                    const isBusy = servingId.startsWith(`${ord._id}-${itemId}-`);
+
+                    return (
+                      <div
+                        key={`${ord._id}-${itemId}-${idx}`}
+                        style={{
+                          padding: '0.52rem 0.62rem',
+                          borderRadius: 6,
+                          background: '#FFFFFF',
+                          border: `1px solid ${isDelayed && isReady ? '#fca5a5' : 'var(--border-default)'}`,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <span style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--brand-navy)' }}>
+                            {i.productName} × {totalQty}
+                            {servedQty > 0 && remQty > 0 ? ` (${servedQty}/${totalQty} served)` : ''}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '0.14rem 0.45rem',
+                              borderRadius: '999px',
+                              background:
+                                isDelayed && isReady
+                                  ? '#fee2e2'
+                                  : isReady
+                                    ? '#dcfce7'
+                                    : itemStatus === ITEM_STATUS.SERVED
+                                      ? '#e0f2fe'
+                                      : itemStatus === ITEM_STATUS.PREPARING
+                                        ? '#fef3c7'
+                                        : '#f1f5f9',
+                              color:
+                                isDelayed && isReady
+                                  ? '#b91c1c'
+                                  : isReady
+                                    ? '#15803d'
+                                    : itemStatus === ITEM_STATUS.SERVED
+                                      ? '#0369a1'
+                                      : itemStatus === ITEM_STATUS.PREPARING
+                                        ? '#92400e'
+                                        : '#475569',
+                            }}
+                          >
+                            {isDelayed && isReady ? 'Delayed (>8m)' : ITEM_STATUS_LABELS[itemStatus] || itemStatus}
+                          </span>
+                        </div>
+
+                        {isReady && i.kitchenReadyAt ? (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: isDelayed ? '#b91c1c' : 'var(--text-secondary)', marginTop: 3 }}>
+                            <span>Ready: {formatOrderTime(i.kitchenReadyAt)}</span>
+                            <span>Wait: {formatLiveHMS(i.kitchenReadyAt, nowMs)}</span>
+                          </div>
+                        ) : itemStatus === ITEM_STATUS.SERVED && i.servedAt ? (
+                          <div style={{ fontSize: '0.72rem', color: '#0369a1', marginTop: 3 }}>
+                            Served: {formatOrderTime(i.servedAt)}
+                          </div>
+                        ) : null}
+
+                        {isReady && remQty > 0 ? (
+                          <div style={{ display: 'flex', gap: '0.4rem', marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ flex: '1 1 120px', minHeight: 36 }}
+                              disabled={Boolean(servingId)}
+                              onClick={() => handleServeItem(ord._id, itemId, null)}
+                            >
+                              <CheckCircle2 size={14} />
+                              {isBusy ? 'Updating...' : remQty < totalQty ? `MARK REMAINING (${remQty}) SERVED` : 'MARK AS SERVED'}
+                            </button>
+                            {remQty > 1 ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ minHeight: 36 }}
+                                disabled={Boolean(servingId)}
+                                onClick={() => handleServeItem(ord._id, itemId, 1)}
+                              >
+                                Serve 1
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {ord.customerNote ? (
+                  <div style={{ fontSize: '0.76rem', color: '#92400e', marginBottom: 4 }}>
+                    Note: {ord.customerNote}
+                  </div>
+                ) : null}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  <span>Order Time: {formatOrderTime(ord.createdAt)}</span>
+                  <span style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontWeight: 700, color: '#1d4ed8', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Clock size={12} /> {formatLiveHMS(ord.kitchenSentAt || ord.acceptedAt || ord.createdAt, nowMs)}
+                  </span>
+                </div>
+
+                {canCancelOrder ? (
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-touch"
+                      style={{ flex: '1 1 120px', minHeight: 38 }}
+                      onClick={() => setCancelTargetOrder(ord)}
+                    >
+                      <Ban size={14} /> Cancel Order
+                    </button>
+                  </div>
+                ) : null}
               </div>
-
-              {ord.orderStatus === ORDER_STATUS.READY ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-touch"
-                  style={{ width: '100%', marginTop: 8 }}
-                  disabled={servingId === ord._id}
-                  onClick={() => handleMarkServed(ord)}
-                >
-                  <CheckCircle2 size={15} />
-                  {servingId === ord._id ? 'Updating...' : 'Mark Served'}
-                </button>
-              ) : null}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>
-  );
+    );
+  };
 
   if (loading) {
     return (
@@ -479,7 +761,28 @@ export default function TableDetailsPage() {
         <div className="card" style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
           Loading Table 0{tableNumber} details...
         </div>
-      </WaiterShell>
+        <CancelOrderModal
+        open={Boolean(cancelTargetOrder)}
+        order={cancelTargetOrder}
+        tableNumber={Number(tableNumber)}
+        busy={cancellingOrder}
+        onConfirm={handleConfirmCancelOrder}
+        onCancel={() => {
+          if (!cancellingOrder) setCancelTargetOrder(null);
+        }}
+      />
+
+      <CloseTableModal
+        open={showCloseModal}
+        tableNumber={Number(tableNumber)}
+        orders={activeOrders}
+        busy={closingTable}
+        onConfirm={handleConfirmCloseTable}
+        onCancel={() => {
+          if (!closingTable) setShowCloseModal(false);
+        }}
+      />
+    </WaiterShell>
     );
   }
 
@@ -501,7 +804,28 @@ export default function TableDetailsPage() {
             </Link>
           </div>
         </div>
-      </WaiterShell>
+        <CancelOrderModal
+        open={Boolean(cancelTargetOrder)}
+        order={cancelTargetOrder}
+        tableNumber={Number(tableNumber)}
+        busy={cancellingOrder}
+        onConfirm={handleConfirmCancelOrder}
+        onCancel={() => {
+          if (!cancellingOrder) setCancelTargetOrder(null);
+        }}
+      />
+
+      <CloseTableModal
+        open={showCloseModal}
+        tableNumber={Number(tableNumber)}
+        orders={activeOrders}
+        busy={closingTable}
+        onConfirm={handleConfirmCloseTable}
+        onCancel={() => {
+          if (!closingTable) setShowCloseModal(false);
+        }}
+      />
+    </WaiterShell>
     );
   }
 
@@ -818,6 +1142,27 @@ export default function TableDetailsPage() {
           </div>
         </div>
       ) : null}
+      <CancelOrderModal
+        open={Boolean(cancelTargetOrder)}
+        order={cancelTargetOrder}
+        tableNumber={Number(tableNumber)}
+        busy={cancellingOrder}
+        onConfirm={handleConfirmCancelOrder}
+        onCancel={() => {
+          if (!cancellingOrder) setCancelTargetOrder(null);
+        }}
+      />
+
+      <CloseTableModal
+        open={showCloseModal}
+        tableNumber={Number(tableNumber)}
+        orders={activeOrders}
+        busy={closingTable}
+        onConfirm={handleConfirmCloseTable}
+        onCancel={() => {
+          if (!closingTable) setShowCloseModal(false);
+        }}
+      />
     </WaiterShell>
   );
 }

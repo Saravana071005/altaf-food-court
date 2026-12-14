@@ -16,16 +16,51 @@ function normalizeBaseUrl(raw) {
   return String(raw || '').trim().replace(/\/+$/, '');
 }
 
-export function isLocalhostUrl(rawUrl) {
+export function isLocalOrPrivateUrl(rawUrl) {
   const url = normalizeBaseUrl(rawUrl);
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    const host = parsed.hostname.toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
+    let host = parsed.hostname.toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.slice(1, -1);
+    }
+    if (
+      host === 'localhost' ||
+      host === 'localhost.localdomain' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '::1' ||
+      host === '::' ||
+      /^fe[89ab][0-9a-f]:/i.test(host) ||
+      /^f[cd][0-9a-f]{2}:/i.test(host)
+    ) {
+      return true;
+    }
+    const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      const [a, b] = ipv4Match.slice(1).map(Number);
+      return (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 100 && b >= 64 && b <= 127)
+      );
+    }
+    return !host.includes('.');
   } catch {
-    return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(url);
+    return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)(:\d+)?(\/|$)/i.test(
+      url
+    );
   }
+}
+
+export function isLocalhostUrl(rawUrl) {
+  return isLocalOrPrivateUrl(rawUrl);
 }
 
 export function isValidHttpUrl(rawUrl) {
@@ -39,19 +74,21 @@ export function isValidHttpUrl(rawUrl) {
   }
 }
 
-export function canRenderQrUrl(rawUrl) {
+export function canRenderQrUrl(rawUrl, { requirePublic = false } = {}) {
   const clean = String(rawUrl || '').trim();
   if (!clean) return false;
   if (/^upi:\/\/pay\?/i.test(clean)) return true;
   if (!isValidHttpUrl(clean)) return false;
-  if (IS_PRODUCTION && !IS_DESKTOP_SHELL && isLocalhostUrl(clean)) {
+  if ((requirePublic || (IS_PRODUCTION && !IS_DESKTOP_SHELL)) && isLocalOrPrivateUrl(clean)) {
     return false;
   }
   return true;
 }
 
+export const DEFAULT_AVAILABILITY_APP_URL = 'https://althaf-website.vercel.app';
 export const ENV_ORDERING_APP_URL = normalizeBaseUrl(import.meta.env.VITE_ORDERING_APP_URL);
 export const ENV_WAITER_APP_URL = normalizeBaseUrl(import.meta.env.VITE_WAITER_APP_URL);
+export const ENV_AVAILABILITY_APP_URL = normalizeBaseUrl(import.meta.env.VITE_AVAILABILITY_APP_URL);
 
 export const API_BASE_URL = (
   (typeof window !== 'undefined' && window.__ALTAF_DESKTOP__?.apiBaseUrl) ||
@@ -66,9 +103,36 @@ export const ORDERING_APP_URL =
 export const WAITER_APP_URL =
   ENV_WAITER_APP_URL || (IS_DEV || IS_DESKTOP_SHELL ? 'http://localhost:5176' : '');
 
-export const AVAILABILITY_APP_URL = (
-  import.meta.env.VITE_AVAILABILITY_APP_URL || 'http://localhost:5175'
-).replace(/\/+$/, '');
+export const AVAILABILITY_APP_URL =
+  ENV_AVAILABILITY_APP_URL && isValidHttpUrl(ENV_AVAILABILITY_APP_URL) && !isLocalOrPrivateUrl(ENV_AVAILABILITY_APP_URL)
+    ? ENV_AVAILABILITY_APP_URL
+    : DEFAULT_AVAILABILITY_APP_URL;
+
+export function resolveAvailabilityBaseUrl(settings) {
+  const envPublic =
+    ENV_AVAILABILITY_APP_URL && isValidHttpUrl(ENV_AVAILABILITY_APP_URL) && !isLocalOrPrivateUrl(ENV_AVAILABILITY_APP_URL)
+      ? ENV_AVAILABILITY_APP_URL
+      : '';
+  const dbRaw = normalizeBaseUrl(settings?.availabilityAppUrl);
+  const dbPublic =
+    dbRaw && isValidHttpUrl(dbRaw) && !isLocalOrPrivateUrl(dbRaw) ? dbRaw : '';
+  const ignoredLocalUrl =
+    (ENV_AVAILABILITY_APP_URL && isLocalOrPrivateUrl(ENV_AVAILABILITY_APP_URL) && ENV_AVAILABILITY_APP_URL) ||
+    (dbRaw && isLocalOrPrivateUrl(dbRaw) && dbRaw) ||
+    '';
+
+  const baseAvailabilityUrl = (envPublic || dbPublic || DEFAULT_AVAILABILITY_APP_URL).replace(/\/+$/, '');
+  const source = envPublic ? 'env' : dbPublic ? 'settings' : 'default';
+
+  return {
+    baseAvailabilityUrl,
+    isValid: true,
+    isLocalhost: false,
+    ignoredLocalUrl,
+    source,
+    errorMessage: '',
+  };
+}
 
 export function resolveWaiterBaseUrl(settings) {
   const envUrl = normalizeBaseUrl(import.meta.env.VITE_WAITER_APP_URL);
@@ -180,6 +244,21 @@ export function resolveOrderingBaseUrl(settings) {
     source: envUrl ? 'env' : dbUrl ? 'settings' : 'dev-fallback',
     errorMessage: '',
   };
+}
+
+export function buildTableAvailabilityUrl(baseAvailabilityUrl, tableNumber, rawToken = '') {
+  const cleanBase = normalizeBaseUrl(baseAvailabilityUrl);
+  const parsedTable = Number(tableNumber);
+  if (!cleanBase || isLocalOrPrivateUrl(cleanBase) || !isValidHttpUrl(cleanBase) || !Number.isInteger(parsedTable) || parsedTable < 1) {
+    return '';
+  }
+  const url = new URL(`${cleanBase}/`);
+  url.searchParams.set('table', String(parsedTable));
+  if (rawToken) {
+    url.searchParams.set('ct', String(rawToken));
+  }
+  url.hash = 'availability';
+  return url.toString();
 }
 
 export function buildTableOrderUrl(baseOrderUrl, tableNumber) {

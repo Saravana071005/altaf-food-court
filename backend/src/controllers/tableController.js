@@ -15,7 +15,7 @@ import {
   generateOrRotateTableCustomerQr,
   generateOrRotateTableWaiterQr,
   listQrRecordsForTables,
-  resolveOrderingBaseUrl,
+  resolveAvailabilityBaseUrl,
   resolveWaiterBaseUrl,
   revokeTableCustomerQr,
   revokeTableWaiterQr,
@@ -32,7 +32,10 @@ function formatTableDoc(doc) {
     capacity: Number(doc.capacity || 4),
     occupancyStatus: doc.occupancyStatus || TABLE_OCCUPANCY.AVAILABLE,
     engagementStatus: doc.engagementStatus || doc.occupancyStatus || TABLE_OCCUPANCY.AVAILABLE,
-    qrPath: doc.qrPath || `/order?table=${doc.tableNumber}`,
+    qrPath:
+      doc.qrPath && !/^\/order\?table=/i.test(doc.qrPath)
+        ? doc.qrPath
+        : `/?table=${doc.tableNumber}#availability`,
     publicRefCode: doc.publicRefCode || '',
     waiterQrStatus: doc.waiterQrStatus || 'ACTIVE',
     waiterQrEnabled: doc.waiterQrEnabled !== false,
@@ -279,11 +282,11 @@ export const revokeWaiterQrCodeForTable = asyncHandler(async (req, res) => {
 });
 
 export const listAdminCustomerQrCodes = asyncHandler(async (req, res) => {
-  const orderingBaseUrl = await resolveOrderingBaseUrl(req.query?.orderingBaseUrl);
-  const qrCodes = await listQrRecordsForTables({ kind: 'CUSTOMER', baseUrl: orderingBaseUrl });
+  const availabilityBaseUrl = await resolveAvailabilityBaseUrl(req.query?.availabilityBaseUrl);
+  const qrCodes = await listQrRecordsForTables({ kind: 'CUSTOMER', baseUrl: availabilityBaseUrl });
 
   return sendSuccess(res, {
-    orderingBaseUrl,
+    availabilityBaseUrl,
     qrCodes,
   });
 });
@@ -294,7 +297,7 @@ export const generateCustomerQrCodeForTable = asyncHandler(async (req, res) => {
     return sendError(res, 'Table not found.', 404);
   }
 
-  const orderingBaseUrl = await resolveOrderingBaseUrl(req.body?.orderingBaseUrl);
+  const availabilityBaseUrl = await resolveAvailabilityBaseUrl(req.body?.availabilityBaseUrl);
   const { tokenDoc, rawToken, publicRefCode } = await generateOrRotateTableCustomerQr({
     tableNumber: tableDoc.tableNumber,
     actor: req.user,
@@ -320,7 +323,8 @@ export const generateCustomerQrCodeForTable = asyncHandler(async (req, res) => {
       version: tokenDoc.version,
       publicRefCode,
       rawToken,
-      qrValue: buildCustomerQrScanUrl(orderingBaseUrl, tableDoc.tableNumber, rawToken),
+      availabilityBaseUrl,
+      qrValue: buildCustomerQrScanUrl(availabilityBaseUrl, tableDoc.tableNumber, rawToken),
       updatedAt: tokenDoc.updatedAt,
     },
     `Generated Customer Dining QR v${tokenDoc.version} for Table 0${tableDoc.tableNumber}.`

@@ -27,22 +27,40 @@ export function setWaiterToken(token) {
 }
 
 export async function apiRequest(path, options = {}) {
-  const isFormData = options.body instanceof FormData;
+  const { timeoutMs = 15000, ...fetchOptions } = options;
+  const isFormData = fetchOptions.body instanceof FormData;
   const token = getWaiterToken();
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
+    ...(fetchOptions.headers || {}),
   };
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && timeoutMs > 0
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
   let res;
   try {
     res = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers,
+      signal: controller ? controller.signal : undefined,
     });
-  } catch {
-    throw new Error(`Unable to reach backend API at ${API_BASE_URL}. Please check network connectivity.`);
+  } catch (networkErr) {
+    const isTimeout = networkErr?.name === 'AbortError';
+    const err = new Error(
+      isTimeout
+        ? 'Request timed out waiting for server response. Tap Retry safely without duplicating your order.'
+        : `Unable to reach backend API at ${API_BASE_URL}. Please check network connectivity.`
+    );
+    err.isTransient = true;
+    err.isTimeout = isTimeout;
+    throw err;
+  } finally {
+    if (timeoutId) window.clearTimeout(timeoutId);
   }
 
   const json = await res.json().catch(() => ({}));
@@ -52,11 +70,32 @@ export async function apiRequest(path, options = {}) {
     }
     const err = new Error(json.message || `Request failed (${res.status})`);
     err.status = res.status;
+    err.isTransient = res.status >= 500 || res.status === 429;
     err.payload = json;
     throw err;
   }
 
   return json.data;
+}
+
+export async function postIdempotentRequest(path, body, { retries = 1, timeoutMs = 15000 } = {}) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await apiRequest(path, {
+        method: 'POST',
+        timeoutMs,
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      if (attempt < retries && err?.isTransient) {
+        attempt += 1;
+        await new Promise((resolve) => window.setTimeout(resolve, 450 * attempt));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 export function createWaiterSocket() {

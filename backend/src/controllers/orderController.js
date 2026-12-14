@@ -1,7 +1,10 @@
 import mongoose from 'mongoose';
 import {
   CHEF_VISIBLE_STATUSES,
+  deriveOrderItemStatus,
+  deriveParentOrderStatusFromItems,
   isKitchenVisibleStatus,
+  ITEM_STATUS,
   normalizeOrderStatus,
   ORDER_STATUS,
   ORDER_STATUS_LIST,
@@ -19,12 +22,22 @@ import {
 } from '../services/couponService.js';
 import { recalculateCustomerTotals, upsertCustomerOnOrderCreate } from '../services/customerService.js';
 import {
+  emitNotificationRealtime,
+  evaluateDelayAndPaymentNotifications,
+  evaluateOrderSessionPaymentPending,
+  getServingDelayThresholdMinutes,
+  getStableOrderItemKey,
+  resolveItemDelayNotifications,
+  resolvePaymentPendingNotifications,
+} from '../services/notificationService.js';
+import {
   emitOrderRoomEvent,
   emitRealtimeEvent,
   emitRoleEvent,
+  emitWaiterEvent,
   markLocalOrderEmit,
 } from '../services/socketService.js';
-import { syncTableStateDoc, validateCustomerDiningQr } from '../services/tableQrService.js';
+import { syncTableStateDoc, validateCustomerDiningQr, getRestaurantBusinessContext } from '../services/tableQrService.js';
 import { asyncHandler, sendError, sendSuccess } from '../utils/apiResponse.js';
 import {
   generateCancellationToken,
@@ -79,16 +92,48 @@ export function sanitizeOrderForResponse(doc) {
       couponId: String(copy.appliedCoupon.couponId._id || copy.appliedCoupon.couponId),
     };
   }
-  copy.items = (copy.items || []).map((it) => ({
-    ...it,
-    product: it.product ? String(it.product._id || it.product) : null,
-  }));
-  delete copy.cancellationTokenHash;
-  delete copy.cancellationToken;
   copy.orderType = normalizeStoredOrderType(copy.orderType);
   copy.orderStatus = normalizeOrderStatus(copy.orderStatus, copy.paymentStatus);
-  copy.customerName = copy.customerName || '';
-  copy.customerMobile = copy.customerMobile || '';
+  copy.items = (copy.items || []).map((it, idx) => {
+    const qty = Math.max(1, Number(it.quantity || 1));
+    const itemStatus = deriveOrderItemStatus(it, copy.orderStatus);
+    const servedQty = Number.isFinite(Number(it.servedQuantity))
+      ? Math.min(qty, Math.max(0, Number(it.servedQuantity)))
+      : itemStatus === ITEM_STATUS.SERVED
+        ? qty
+        : 0;
+    const readyAt =
+      it.kitchenReadyAt ||
+      (itemStatus === ITEM_STATUS.READY || itemStatus === ITEM_STATUS.SERVED ? copy.readyAt || null : null);
+    const servedAt =
+      it.servedAt || (itemStatus === ITEM_STATUS.SERVED ? copy.servedAt || copy.completedAt || null : null);
+    const prepToServeMs =
+      it.prepToServeDurationMs ??
+      (readyAt && servedAt ? Math.max(0, new Date(servedAt).getTime() - new Date(readyAt).getTime()) : null);
+    return {
+      ...it,
+      itemId: it.itemId || String(it.productId || it.product || `idx-${idx}`),
+      itemIndex: idx,
+      product: it.product ? String(it.product._id || it.product) : null,
+      itemStatus,
+      servedQuantity: servedQty,
+      preparingAt: it.preparingAt || (itemStatus !== ITEM_STATUS.PENDING && itemStatus !== ITEM_STATUS.CANCELLED ? copy.preparingAt || null : null),
+      preparingBy: it.preparingBy || '',
+      kitchenReadyAt: readyAt,
+      readyBy: it.readyBy || '',
+      servedAt,
+      servedByWaiterId: it.servedByWaiterId || '',
+      servedByWaiterName: it.servedByWaiterName || '',
+      delayAlertTriggeredAt: it.delayAlertTriggeredAt || null,
+      delayExceeded: Boolean(it.delayExceeded),
+      delayDurationMs: it.delayDurationMs ?? null,
+      prepToServeDurationMs: prepToServeMs,
+    };
+  });
+  delete copy.cancellationTokenHash;
+  delete copy.cancellationToken;
+  copy.customerName = copy.customerName || null;
+  copy.customerMobile = copy.customerMobile || null;
   copy.originalSubtotalAmount = Number(
     copy.originalSubtotalAmount ?? copy.subtotalAmount ?? copy.totalAmount ?? 0
   );
@@ -191,25 +236,34 @@ export async function executeCreateOrderCore({
     }
   }
 
-  const rawNameInput = String(customerName || '').trim();
-  const rawMobileInput = String((customerMobile ?? mobileNumber) || '').trim();
+  const rawNameInput = String(customerName ?? '').trim();
+  const rawMobileInput = String((customerMobile ?? mobileNumber) ?? '').trim();
 
-  let finalCustomerName = '';
-  let finalCustomerMobile = '';
+  let finalCustomerName = null;
+  let finalCustomerMobile = null;
 
-  if (!isWaiterOrder || rawNameInput) {
-    const nameValidation = validateCustomerName(
-      rawNameInput || (isWaiterOrder ? `Table 0${parsedTable || 1} Guest` : '')
-    );
+  if (isWaiterOrder) {
+    if (rawNameInput) {
+      const nameValidation = validateCustomerName(rawNameInput, { allowEmpty: true, minLength: 1 });
+      if (!nameValidation.valid) {
+        throw Object.assign(new Error(nameValidation.error), { statusCode: 400 });
+      }
+      finalCustomerName = nameValidation.name;
+    }
+    if (rawMobileInput) {
+      const mobileValidation = normalizeIndianMobile(rawMobileInput);
+      if (!mobileValidation.valid) {
+        throw Object.assign(new Error(mobileValidation.error), { statusCode: 400 });
+      }
+      finalCustomerMobile = mobileValidation.normalized;
+    }
+  } else {
+    const nameValidation = validateCustomerName(rawNameInput);
     if (!nameValidation.valid) {
       throw Object.assign(new Error(nameValidation.error), { statusCode: 400 });
     }
     finalCustomerName = nameValidation.name;
-  } else {
-    finalCustomerName = `Table 0${parsedTable || 1} Guest`;
-  }
 
-  if (!isWaiterOrder || rawMobileInput) {
     const mobileValidation = normalizeIndianMobile(rawMobileInput);
     if (!mobileValidation.valid) {
       throw Object.assign(new Error(mobileValidation.error), { statusCode: 400 });
@@ -264,10 +318,11 @@ export async function executeCreateOrderCore({
       let assignedWaiterRef = null;
       let assignedWaiterIdStr = '';
       let assignedWaiterNameStr = '';
+      let activeTableSessionId = null;
 
       if (normalizedType === 'DINING') {
         const tblDoc = await Table.findOne({ tableNumber: parsedTable })
-          .select('_id assignedWaiter assignedWaiterId assignedWaiterName customerQrStatus customerQrEnabled')
+          .select('_id activeAssignmentId assignedWaiter assignedWaiterId assignedWaiterName customerQrStatus customerQrEnabled')
           .session(session)
           .lean();
         if (!tblDoc) {
@@ -282,6 +337,7 @@ export async function executeCreateOrderCore({
             recordScan: false,
           });
         }
+        activeTableSessionId = tblDoc.activeAssignmentId || null;
         assignedWaiterRef = tblDoc.assignedWaiter || null;
         assignedWaiterIdStr = tblDoc.assignedWaiterId || '';
         assignedWaiterNameStr = tblDoc.assignedWaiterName || '';
@@ -339,6 +395,8 @@ export async function executeCreateOrderCore({
         );
       }
 
+      const { businessDate } = await getRestaurantBusinessContext(session, orderTimestamp);
+
       const snap = pricing.appliedCouponSnapshot;
       const [inserted] = await Order.create(
         [
@@ -346,10 +404,13 @@ export async function executeCreateOrderCore({
             orderCode,
             orderType: normalizedType,
             tableNumber: parsedTable,
+            tableSessionId: activeTableSessionId,
+            businessDate,
             customer: customerDoc?._id || null,
             customerName: finalCustomerName,
             customerMobile: finalCustomerMobile,
             items: pricing.items.map((it) => ({
+              itemId: new mongoose.Types.ObjectId().toString(),
               product: mongoose.Types.ObjectId.isValid(String(it.product))
                 ? new mongoose.Types.ObjectId(String(it.product))
                 : null,
@@ -366,6 +427,8 @@ export async function executeCreateOrderCore({
               quantity: it.quantity,
               lineTotal: it.lineTotal,
               finalLineTotal: it.finalLineTotal ?? it.lineTotal,
+              itemStatus: ITEM_STATUS.PENDING,
+              servedQuantity: 0,
             })),
             originalSubtotalAmount: pricing.originalSubtotalAmount,
             productOfferDiscountAmount: pricing.productOfferDiscountAmount,
@@ -497,6 +560,7 @@ export const createOrder = asyncHandler(async (req, res) => {
 });
 
 export const listOrders = asyncHandler(async (req, res) => {
+  await evaluateDelayAndPaymentNotifications().catch(() => {});
   const { status, tableNumber, search, limit, page } = req.query;
   const filter = {};
 
@@ -575,7 +639,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   const targetStatus =
     orderStatus === ORDER_STATUS.COMPLETED ? ORDER_STATUS.SERVED : orderStatus;
 
-  const { updatedDoc, releasedCoupon, rawTable, rawCustomerId } = await withMongoTransaction(
+  const { updatedDoc, releasedCoupon, rawTable, rawCustomerId, txCreatedAlerts = [], txResolvedAlerts = [] } = await withMongoTransaction(
     async (session) => {
       const opts = session ? { session } : {};
       const orderDoc = await findOrderDocByParam(req.params.id, session);
@@ -597,6 +661,11 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
       }
 
       const now = new Date();
+      let thresholdMinutes = 8;
+      if (targetStatus === ORDER_STATUS.SERVED) {
+        thresholdMinutes = await getServingDelayThresholdMinutes(session);
+      }
+
       if (targetStatus === ORDER_STATUS.ACCEPTED) {
         if (![ORDER_STATUS.NEW, ORDER_STATUS.PENDING].includes(currentStatus)) {
           throw Object.assign(
@@ -608,6 +677,12 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
         orderDoc.kitchenSentAt = orderDoc.kitchenSentAt || orderDoc.acceptedAt || now;
         orderDoc.acceptedByAdminId =
           orderDoc.acceptedByAdminId || req.user?.adminId || 'ADMIN';
+        if (Array.isArray(orderDoc.items)) {
+          for (const it of orderDoc.items) {
+            if (!it.itemStatus) it.itemStatus = ITEM_STATUS.PENDING;
+          }
+          orderDoc.markModified('items');
+        }
       }
 
       if (targetStatus === ORDER_STATUS.PREPARING) {
@@ -617,6 +692,16 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
           });
         }
         orderDoc.preparingAt = orderDoc.preparingAt || now;
+        if (Array.isArray(orderDoc.items)) {
+          for (const it of orderDoc.items) {
+            if (deriveOrderItemStatus(it, currentStatus) === ITEM_STATUS.PENDING) {
+              it.itemStatus = ITEM_STATUS.PREPARING;
+              it.preparingAt = it.preparingAt || now;
+              it.preparingBy = it.preparingBy || req.user?.adminId || '';
+            }
+          }
+          orderDoc.markModified('items');
+        }
       }
 
       if (targetStatus === ORDER_STATUS.READY) {
@@ -626,7 +711,22 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
           });
         }
         orderDoc.readyAt = orderDoc.readyAt || now;
+        if (Array.isArray(orderDoc.items)) {
+          for (const it of orderDoc.items) {
+            const st = deriveOrderItemStatus(it, currentStatus);
+            if (st === ITEM_STATUS.PENDING || st === ITEM_STATUS.PREPARING) {
+              it.itemStatus = ITEM_STATUS.READY;
+              it.preparingAt = it.preparingAt || now;
+              it.kitchenReadyAt = it.kitchenReadyAt || now;
+              it.readyBy = it.readyBy || req.user?.adminId || '';
+            }
+          }
+          orderDoc.markModified('items');
+        }
       }
+
+      const txCreatedAlerts = [];
+      const txResolvedAlerts = [];
 
       if (targetStatus === ORDER_STATUS.SERVED) {
         if (!CHEF_VISIBLE_STATUSES.includes(currentStatus)) {
@@ -637,21 +737,74 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
         }
         orderDoc.servedAt = orderDoc.servedAt || now;
         orderDoc.completedAt = orderDoc.completedAt || now;
+        orderDoc.servedByWaiterId = orderDoc.servedByWaiterId || req.user?.adminId || '';
+        if (Array.isArray(orderDoc.items)) {
+          for (let i = 0; i < orderDoc.items.length; i += 1) {
+            const it = orderDoc.items[i];
+            const st = deriveOrderItemStatus(it, currentStatus);
+            if (st !== ITEM_STATUS.CANCELLED && st !== ITEM_STATUS.SERVED) {
+              it.itemStatus = ITEM_STATUS.SERVED;
+              it.servedQuantity = Number(it.quantity || 1);
+              it.preparingAt = it.preparingAt || now;
+              it.kitchenReadyAt = it.kitchenReadyAt || now;
+              it.servedAt = now;
+              it.servedByWaiterId = it.servedByWaiterId || req.user?.adminId || '';
+              it.servedByWaiterName = it.servedByWaiterName || req.user?.name || '';
+              const waitMs = Math.max(0, now.getTime() - new Date(it.kitchenReadyAt).getTime());
+              it.prepToServeDurationMs = waitMs;
+              if (waitMs >= thresholdMinutes * 60 * 1000) {
+                it.delayExceeded = true;
+                it.delayDurationMs = waitMs;
+              }
+              const resolved = await resolveItemDelayNotifications(
+                { orderId: orderDoc._id, itemKey: getStableOrderItemKey(it, i), servedAt: now },
+                session
+              );
+              txResolvedAlerts.push(...resolved);
+            }
+          }
+          orderDoc.markModified('items');
+        }
       }
 
       if (targetStatus === ORDER_STATUS.REJECTED) {
         orderDoc.rejectedAt = now;
         orderDoc.rejectedReason = String(reason || '').trim().slice(0, 200);
         orderDoc.cancelledBy = 'ADMIN';
+        if (Array.isArray(orderDoc.items)) {
+          for (const it of orderDoc.items) {
+            it.itemStatus = ITEM_STATUS.CANCELLED;
+          }
+          orderDoc.markModified('items');
+        }
       }
 
       if (targetStatus === ORDER_STATUS.CANCELLED) {
         orderDoc.cancelledAt = now;
         orderDoc.cancelledBy = 'ADMIN';
+        if (Array.isArray(orderDoc.items)) {
+          for (const it of orderDoc.items) {
+            it.itemStatus = ITEM_STATUS.CANCELLED;
+          }
+          orderDoc.markModified('items');
+        }
       }
 
       orderDoc.orderStatus = targetStatus;
       await orderDoc.save(opts);
+
+      if (targetStatus === ORDER_STATUS.SERVED) {
+        const payAlertRes = await evaluateOrderSessionPaymentPending(orderDoc, { now, session });
+        if (payAlertRes?.isNewlyCreated && payAlertRes.notification) {
+          txCreatedAlerts.push(payAlertRes.notification);
+        }
+      } else if (targetStatus === ORDER_STATUS.REJECTED || targetStatus === ORDER_STATUS.CANCELLED) {
+        const resolvedPay = await resolvePaymentPendingNotifications(
+          { orderId: orderDoc._id, tableSessionId: orderDoc.tableSessionId, resolvedAt: now, reason: 'ORDER_CANCELLED' },
+          session
+        );
+        txResolvedAlerts.push(...resolvedPay);
+      }
 
       let released = false;
       if (targetStatus === ORDER_STATUS.REJECTED || targetStatus === ORDER_STATUS.CANCELLED) {
@@ -681,9 +834,18 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
         releasedCoupon: released,
         rawTable: orderDoc.tableNumber,
         rawCustomerId: orderDoc.customer ? String(orderDoc.customer) : null,
+        txCreatedAlerts,
+        txResolvedAlerts,
       };
     }
   );
+
+  for (const al of txCreatedAlerts) {
+    emitNotificationRealtime(al, 'notification:created');
+  }
+  for (const al of txResolvedAlerts) {
+    emitNotificationRealtime(al, 'notification:updated');
+  }
 
   if (releasedCoupon) {
     emitRoleEvent(['ADMIN'], 'coupon:updated', {
@@ -708,6 +870,355 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   );
 });
 
+export function resolveOrderItemIndex(orderDoc, itemParam) {
+  const key = String(itemParam || '').trim();
+  const items = orderDoc?.items || [];
+  if (!key || items.length === 0) return -1;
+
+  let idx = items.findIndex((it) => it.itemId && String(it.itemId) === key);
+  if (idx >= 0) return idx;
+
+  idx = items.findIndex((it) => it._id && String(it._id) === key);
+  if (idx >= 0) return idx;
+
+  const idxMatch = /^idx-(\d+)$/.exec(key);
+  if (idxMatch) {
+    const num = Number(idxMatch[1]);
+    if (Number.isInteger(num) && num >= 0 && num < items.length) return num;
+  }
+
+  idx = items.findIndex(
+    (it) => String(it.productId || '') === key || String(it.product || '') === key
+  );
+  if (idx >= 0) return idx;
+
+  if (/^\d+$/.test(key)) {
+    const num = Number(key);
+    if (Number.isInteger(num) && num >= 0 && num < items.length) return num;
+  }
+  return -1;
+}
+
+export async function serveOrderItemCore({
+  orderIdParam,
+  itemParam,
+  quantity = null,
+  actorUser,
+  enforceWaiterOwnership = false,
+}) {
+  const { updatedDoc, itemServed, txCreatedAlerts, txResolvedAlerts, releasedTable } =
+    await withMongoTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const orderDoc = await findOrderDocByParam(orderIdParam, session);
+      if (!orderDoc) {
+        throw Object.assign(new Error('Order not found.'), { statusCode: 404 });
+      }
+
+      const currentStatus = normalizeOrderStatus(orderDoc.orderStatus, orderDoc.paymentStatus);
+      if (
+        currentStatus === ORDER_STATUS.CANCELLED ||
+        currentStatus === ORDER_STATUS.REJECTED ||
+        orderDoc.sessionClosedAt
+      ) {
+        throw Object.assign(new Error(`Cannot modify items on closed/cancelled order ${orderDoc.orderCode}.`), {
+          statusCode: 409,
+        });
+      }
+
+      if (enforceWaiterOwnership && actorUser?.role !== 'ADMIN') {
+        if (!orderDoc.tableNumber) {
+          throw Object.assign(new Error('Only dining table items can be served by waiter.'), {
+            statusCode: 400,
+          });
+        }
+        const tableDoc = await Table.findOne({ tableNumber: orderDoc.tableNumber })
+          .select('assignedWaiter assignedWaiterName')
+          .session(session)
+          .lean();
+
+        const isAssignedWaiter =
+          tableDoc?.assignedWaiter && String(tableDoc.assignedWaiter) === String(actorUser.id);
+        const isOrderOwnerWaiter =
+          orderDoc.assignedWaiter && String(orderDoc.assignedWaiter) === String(actorUser.id);
+
+        if (!isAssignedWaiter && !isOrderOwnerWaiter) {
+          throw Object.assign(
+            new Error('Forbidden: You are not assigned to this table.'),
+            { statusCode: 403 }
+          );
+        }
+      }
+
+      const itemIndex = resolveOrderItemIndex(orderDoc, itemParam);
+      if (itemIndex < 0) {
+        throw Object.assign(new Error('Food item not found on this order.'), { statusCode: 404 });
+      }
+
+      const item = orderDoc.items[itemIndex];
+      const itemStatus = deriveOrderItemStatus(item, currentStatus);
+      if (itemStatus === ITEM_STATUS.CANCELLED) {
+        throw Object.assign(new Error(`${item.productName} is cancelled.`), { statusCode: 409 });
+      }
+      if (itemStatus === ITEM_STATUS.SERVED) {
+        throw Object.assign(new Error(`${item.productName} has already been marked Served.`), {
+          statusCode: 409,
+        });
+      }
+      if (itemStatus !== ITEM_STATUS.READY && actorUser?.role !== 'ADMIN') {
+        throw Object.assign(
+          new Error(`${item.productName} must be marked Ready by Kitchen before serving.`),
+          { statusCode: 409 }
+        );
+      }
+
+      const totalQty = Math.max(1, Number(item.quantity || 1));
+      const alreadyServed = Math.min(totalQty, Math.max(0, Number(item.servedQuantity || 0)));
+      const remainingQty = totalQty - alreadyServed;
+      if (remainingQty <= 0) {
+        throw Object.assign(new Error(`${item.productName} has already been fully served.`), {
+          statusCode: 409,
+        });
+      }
+
+      const requestedQty = quantity === null || quantity === undefined ? remainingQty : Number(quantity);
+      if (!Number.isInteger(requestedQty) || requestedQty < 1 || requestedQty > remainingQty) {
+        throw Object.assign(
+          new Error(`Serve quantity must be between 1 and ${remainingQty}.`),
+          { statusCode: 400 }
+        );
+      }
+
+      const now = new Date();
+      const thresholdMinutes = await getServingDelayThresholdMinutes(session);
+      const nextServedQty = alreadyServed + requestedQty;
+
+      item.preparingAt = item.preparingAt || orderDoc.preparingAt || now;
+      item.kitchenReadyAt = item.kitchenReadyAt || orderDoc.readyAt || now;
+      item.servedQuantity = nextServedQty;
+      item.servedByWaiterId = actorUser?.adminId || '';
+      item.servedByWaiterName = actorUser?.name || '';
+
+      const txResolvedAlerts = [];
+      const txCreatedAlerts = [];
+
+      if (nextServedQty >= totalQty) {
+        item.itemStatus = ITEM_STATUS.SERVED;
+        item.servedAt = now;
+        const readyMs = new Date(item.kitchenReadyAt).getTime();
+        const waitMs = Number.isFinite(readyMs) ? Math.max(0, now.getTime() - readyMs) : 0;
+        item.prepToServeDurationMs = waitMs;
+        if (waitMs >= thresholdMinutes * 60 * 1000) {
+          item.delayExceeded = true;
+          item.delayDurationMs = waitMs;
+        }
+
+        const resolvedDelay = await resolveItemDelayNotifications(
+          {
+            orderId: orderDoc._id,
+            itemKey: getStableOrderItemKey(item, itemIndex),
+            servedAt: now,
+          },
+          session
+        );
+        txResolvedAlerts.push(...resolvedDelay);
+      }
+
+      const nextParentStatus = deriveParentOrderStatusFromItems(orderDoc.items, currentStatus);
+      orderDoc.orderStatus = nextParentStatus;
+      if (nextParentStatus === ORDER_STATUS.SERVED) {
+        orderDoc.servedAt = orderDoc.servedAt || now;
+        orderDoc.completedAt = orderDoc.completedAt || now;
+        orderDoc.servedByWaiterId = orderDoc.servedByWaiterId || actorUser?.adminId || '';
+      }
+
+      orderDoc.markModified('items');
+      await orderDoc.save(opts);
+
+      let releasedTable = false;
+      if (orderDoc.tableNumber) {
+        const tblRes = await refreshTableOccupancy(orderDoc.tableNumber, session, actorUser);
+        releasedTable = Boolean(tblRes?.releasedAssignment);
+      }
+
+      if (nextParentStatus === ORDER_STATUS.SERVED && !releasedTable) {
+        const payAlertRes = await evaluateOrderSessionPaymentPending(orderDoc, { now, session });
+        if (payAlertRes?.isNewlyCreated && payAlertRes.notification) {
+          txCreatedAlerts.push(payAlertRes.notification);
+        }
+      }
+
+      await recordAuditLog(
+        {
+          actor: actorUser,
+          action: 'ITEM_SERVED',
+          entityType: 'ORDER',
+          entityId: String(orderDoc._id),
+          summary: `${actorUser?.role === 'ADMIN' ? 'Admin' : 'Waiter'} "${actorUser?.adminId}" served ${item.productName} (${nextServedQty}/${totalQty}) on ${orderDoc.orderCode}`,
+        },
+        session
+      );
+
+      return {
+        updatedDoc: orderDoc.toObject(),
+        itemServed: sanitizeOrderForResponse(orderDoc).items[itemIndex],
+        txCreatedAlerts,
+        txResolvedAlerts,
+        releasedTable,
+      };
+    });
+
+  syncOrderRealtimeEvents(updatedDoc);
+  for (const al of txResolvedAlerts) {
+    emitNotificationRealtime(al, 'notification:updated');
+  }
+  for (const al of txCreatedAlerts) {
+    emitNotificationRealtime(al, 'notification:created');
+  }
+  if (updatedDoc.tableNumber) {
+    emitRealtimeEvent('table:updated', { tableNumber: updatedDoc.tableNumber });
+    emitRoleEvent(['ADMIN', 'WAITER'], 'table:monitoring:updated', {
+      tableNumber: updatedDoc.tableNumber,
+    });
+    if (releasedTable && updatedDoc.assignedWaiter) {
+      emitWaiterEvent(updatedDoc.assignedWaiter, 'waiter:table:closed', {
+        tableNumber: updatedDoc.tableNumber,
+      });
+    }
+  }
+
+  return { updatedDoc, itemServed, releasedTable };
+}
+
+export const markOrderItemServedByAdmin = asyncHandler(async (req, res) => {
+  const { updatedDoc, itemServed } = await serveOrderItemCore({
+    orderIdParam: req.params.id,
+    itemParam: req.params.itemId,
+    quantity: req.body?.quantity ?? null,
+    actorUser: req.user,
+    enforceWaiterOwnership: false,
+  });
+  return sendSuccess(
+    res,
+    { order: sanitizeOrderForResponse(updatedDoc), item: itemServed },
+    `${itemServed.productName} updated (${itemServed.servedQuantity}/${itemServed.quantity} served).`
+  );
+});
+
+export const updateKitchenOrderItemStatus = asyncHandler(async (req, res) => {
+  const targetStatus = String(req.body?.status || req.body?.orderStatus || '')
+    .trim()
+    .toUpperCase();
+  if (![ITEM_STATUS.PREPARING, ITEM_STATUS.READY].includes(targetStatus)) {
+    return sendError(
+      res,
+      'Forbidden: Kitchen can only set individual items to PREPARING or READY.',
+      403
+    );
+  }
+
+  const { updatedDoc, updatedItem, becameReady } = await withMongoTransaction(async (session) => {
+    const opts = session ? { session } : {};
+    const orderDoc = await findOrderDocByParam(req.params.id, session);
+    if (!orderDoc) {
+      throw Object.assign(new Error('Order not found.'), { statusCode: 404 });
+    }
+
+    const currentStatus = normalizeOrderStatus(orderDoc.orderStatus, orderDoc.paymentStatus);
+    if (!isKitchenVisibleStatus(currentStatus)) {
+      throw Object.assign(
+        new Error('Forbidden: Chef can only update items in accepted kitchen orders.'),
+        { statusCode: 403 }
+      );
+    }
+
+    const itemIndex = resolveOrderItemIndex(orderDoc, req.params.itemId);
+    if (itemIndex < 0) {
+      throw Object.assign(new Error('Food item not found on this order.'), { statusCode: 404 });
+    }
+
+    const item = orderDoc.items[itemIndex];
+    const currentItemStatus = deriveOrderItemStatus(item, currentStatus);
+    if (currentItemStatus === ITEM_STATUS.CANCELLED || currentItemStatus === ITEM_STATUS.SERVED) {
+      throw Object.assign(new Error(`${item.productName} is already ${currentItemStatus}.`), {
+        statusCode: 409,
+      });
+    }
+
+    const now = new Date();
+    let becameReady = false;
+
+    if (targetStatus === ITEM_STATUS.PREPARING) {
+      if (currentItemStatus === ITEM_STATUS.READY) {
+        throw Object.assign(new Error(`${item.productName} is already marked READY.`), {
+          statusCode: 409,
+        });
+      }
+      item.itemStatus = ITEM_STATUS.PREPARING;
+      item.preparingAt = item.preparingAt || now;
+      item.preparingBy = item.preparingBy || req.user?.adminId || '';
+      orderDoc.preparingAt = orderDoc.preparingAt || now;
+    } else if (targetStatus === ITEM_STATUS.READY) {
+      if (currentItemStatus !== ITEM_STATUS.READY) {
+        becameReady = true;
+      }
+      item.itemStatus = ITEM_STATUS.READY;
+      item.preparingAt = item.preparingAt || now;
+      item.preparingBy = item.preparingBy || req.user?.adminId || '';
+      item.kitchenReadyAt = item.kitchenReadyAt || now;
+      item.readyBy = item.readyBy || req.user?.adminId || '';
+      item.delayAlertTriggeredAt = null;
+      item.delayExceeded = false;
+      orderDoc.preparingAt = orderDoc.preparingAt || now;
+      orderDoc.readyAt = orderDoc.readyAt || now;
+    }
+
+    orderDoc.orderStatus = deriveParentOrderStatusFromItems(orderDoc.items, currentStatus);
+    orderDoc.markModified('items');
+    await orderDoc.save(opts);
+
+    if (orderDoc.tableNumber) {
+      await refreshTableOccupancy(orderDoc.tableNumber, session, req.user);
+    }
+
+    await recordAuditLog(
+      {
+        actor: req.user,
+        action: `KITCHEN_ITEM_${targetStatus}`,
+        entityType: 'ORDER',
+        entityId: String(orderDoc._id),
+        summary: `Kitchen marked ${item.productName} on ${orderDoc.orderCode} as ${targetStatus}`,
+      },
+      session
+    );
+
+    const sanitized = sanitizeOrderForKitchen(orderDoc);
+    return {
+      updatedDoc: orderDoc.toObject(),
+      updatedItem: sanitized.items[itemIndex],
+      becameReady,
+    };
+  });
+
+  syncOrderRealtimeEvents(updatedDoc);
+  if (updatedDoc.tableNumber) {
+    emitRealtimeEvent('table:updated', { tableNumber: updatedDoc.tableNumber });
+  }
+  if (becameReady && updatedDoc.assignedWaiter) {
+    emitWaiterEvent(updatedDoc.assignedWaiter, 'waiter:item:ready', {
+      orderId: String(updatedDoc._id),
+      orderCode: updatedDoc.orderCode,
+      tableNumber: updatedDoc.tableNumber,
+      item: updatedItem,
+    });
+  }
+
+  return sendSuccess(
+    res,
+    { order: sanitizeOrderForKitchen(updatedDoc), item: updatedItem },
+    `Kitchen updated ${updatedItem.productName} to ${updatedItem.itemStatus}.`
+  );
+});
+
 export const updateKitchenOrderStatus = asyncHandler(async (req, res) => {
   const { orderStatus } = req.body || {};
   if (!CHEF_UPDATABLE_STATUSES.includes(orderStatus)) {
@@ -718,7 +1229,7 @@ export const updateKitchenOrderStatus = asyncHandler(async (req, res) => {
     );
   }
 
-  const updatedDoc = await withMongoTransaction(async (session) => {
+  const kitchenTxResult = await withMongoTransaction(async (session) => {
     const opts = session ? { session } : {};
     const orderDoc = await findOrderDocByParam(req.params.id, session);
     if (!orderDoc) {
@@ -745,24 +1256,58 @@ export const updateKitchenOrderStatus = asyncHandler(async (req, res) => {
     }
 
     const now = new Date();
+    let becameReady = false;
     orderDoc.orderStatus = orderStatus;
     if (orderStatus === ORDER_STATUS.PREPARING) {
       orderDoc.preparingAt = orderDoc.preparingAt || now;
+      if (Array.isArray(orderDoc.items)) {
+        for (const it of orderDoc.items) {
+          if (deriveOrderItemStatus(it, currentStatus) === ITEM_STATUS.PENDING) {
+            it.itemStatus = ITEM_STATUS.PREPARING;
+            it.preparingAt = it.preparingAt || now;
+            it.preparingBy = it.preparingBy || req.user?.adminId || '';
+          }
+        }
+        orderDoc.markModified('items');
+      }
     } else if (orderStatus === ORDER_STATUS.READY) {
       orderDoc.readyAt = orderDoc.readyAt || now;
+      if (Array.isArray(orderDoc.items)) {
+        for (const it of orderDoc.items) {
+          const curItemSt = deriveOrderItemStatus(it, currentStatus);
+          if (curItemSt === ITEM_STATUS.PENDING || curItemSt === ITEM_STATUS.PREPARING) {
+            it.itemStatus = ITEM_STATUS.READY;
+            it.preparingAt = it.preparingAt || now;
+            it.kitchenReadyAt = it.kitchenReadyAt || now;
+            it.readyBy = it.readyBy || req.user?.adminId || '';
+            it.delayAlertTriggeredAt = null;
+            it.delayExceeded = false;
+            becameReady = true;
+          }
+        }
+        orderDoc.markModified('items');
+      }
     }
 
     await orderDoc.save(opts);
     if (orderDoc.tableNumber) {
       await refreshTableOccupancy(orderDoc.tableNumber, session, req.user);
     }
-    return orderDoc.toObject();
+    return { updatedDoc: orderDoc.toObject(), becameReady };
   });
 
+  const { updatedDoc, becameReady } = kitchenTxResult;
   const sanitizedKitchen = sanitizeOrderForKitchen(updatedDoc);
   syncOrderRealtimeEvents(updatedDoc);
   if (updatedDoc.tableNumber) {
     emitRealtimeEvent('table:updated', { tableNumber: updatedDoc.tableNumber });
+  }
+  if (becameReady && updatedDoc.assignedWaiter) {
+    emitWaiterEvent(updatedDoc.assignedWaiter, 'waiter:item:ready', {
+      orderId: String(updatedDoc._id),
+      orderCode: updatedDoc.orderCode,
+      tableNumber: updatedDoc.tableNumber,
+    });
   }
 
   return sendSuccess(
@@ -776,7 +1321,7 @@ export const cancelOrderByCustomer = asyncHandler(async (req, res) => {
   const submittedToken =
     req.body?.cancellationToken || req.headers['x-cancellation-token'] || '';
 
-  const { updatedDoc, releasedCoupon, rawTable, rawCustomerId } = await withMongoTransaction(
+  const { updatedDoc, releasedCoupon, rawTable, rawCustomerId, txCreatedAlerts = [], txResolvedAlerts = [] } = await withMongoTransaction(
     async (session) => {
       const opts = session ? { session } : {};
       const orderDoc = await findOrderDocByParam(req.params.id, session);

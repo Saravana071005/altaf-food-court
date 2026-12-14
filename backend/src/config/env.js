@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import { DEFAULT_PUBLIC_AVAILABILITY_URL } from '../utils/publicUrl.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -125,6 +126,7 @@ const parseOrigins = () => {
     process.env.CLIENT_ORDERING_URL,
     process.env.CLIENT_WAITER_URL,
     process.env.CLIENT_AVAILABILITY_URL,
+    DEFAULT_PUBLIC_AVAILABILITY_URL,
     process.env.DESKTOP_CLIENT_ORIGIN,
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
     process.env.VERCEL_PROJECT_PRODUCTION_URL
